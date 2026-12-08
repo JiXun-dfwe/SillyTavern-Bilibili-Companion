@@ -548,19 +548,19 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
-                // Swipe up on video: collapse topbar & bottom resize handle together
-                setTopbarCollapsed(true);
+                if (!state.topbarCollapsed) {
+                    // First swipe up: collapse topbar & bottom resize handle visuals
+                    setTopbarCollapsed(true);
+                } else {
+                    // Second swipe up: snap window bottom edge tightly to video bottom
+                    const boxH = videoBox.offsetHeight || 200;
+                    const tightH = boxH + 4;
+                    if (state.viewSize !== 'half') applySizeMode('half');
+                    overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
+                }
             } else if (state.topbarCollapsed) {
-                // Swipe down on video when topbar is collapsed: restore topbar & bottom resize handle
+                // Swipe down on video when topbar is collapsed: restore topbar
                 setTopbarCollapsed(false);
-            } else {
-                // Swipe down on video: snap window bottom tightly to fit video without hiding it
-                const topbarH = document.getElementById('bili-player-topbar')?.offsetHeight || 40;
-                const boxH = videoBox.offsetHeight || 200;
-                const handleH = document.getElementById('bili-resize-handle')?.offsetHeight || 10;
-                const tightH = topbarH + boxH + handleH + 4;
-                if (state.viewSize !== 'half') applySizeMode('half');
-                overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
             }
         } else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.35) {
             vTracking = false;
@@ -994,6 +994,7 @@ function syncToggleButtons() {
     document.getElementById('bili-video-box')?.classList.toggle('bili-audio-mode', s.audioOnly);
     document.getElementById('bili-keepalive-btn')?.classList.toggle('active', s.bgKeepAlive);
     document.getElementById('bili-autonext-btn')?.classList.toggle('active', s.autoNext);
+    refreshTitleMarquee();
 }
 
 function clearDanmakuLayer() {

@@ -31,6 +31,8 @@ const state = {
     miniOrb: false,
     commentsExpanded: false,
     topbarCollapsed: false,
+    bottomCompact: false,
+    prevHalfHeight: '',
     halfTopPx: 52,
     halfLeftPx: null,
     shouldBePlaying: false,
@@ -552,17 +554,31 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
-                // First swipe up: collapse topbar & bottom handle; second swipe up: reverse & restore them
-                setTopbarCollapsed(!state.topbarCollapsed);
-            } else if (state.topbarCollapsed) {
-                setTopbarCollapsed(false);
+                if (!state.topbarCollapsed) {
+                    // 1st swipe up: collapse top titlebar
+                    setTopbarCollapsed(true);
+                } else if (!state.bottomCompact) {
+                    // 2nd swipe up: collapse bottom border tightly to video edge
+                    state.prevHalfHeight = overlay.style.getPropertyValue('--bili-half-height') || '';
+                    const boxH = videoBox.offsetHeight || 200;
+                    const tightH = boxH + 4;
+                    if (state.viewSize !== 'half') applySizeMode('half');
+                    overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
+                    state.bottomCompact = true;
+                }
             } else {
-                const topbarH = document.getElementById('bili-player-topbar')?.offsetHeight || 40;
-                const boxH = videoBox.offsetHeight || 200;
-                const handleH = document.getElementById('bili-resize-handle')?.offsetHeight || 10;
-                const tightH = topbarH + boxH + handleH + 4;
-                if (state.viewSize !== 'half') applySizeMode('half');
-                overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
+                if (state.bottomCompact) {
+                    // 1st swipe down when bottom is compact: restore bottom border
+                    state.bottomCompact = false;
+                    if (state.prevHalfHeight) {
+                        overlay.style.setProperty('--bili-half-height', state.prevHalfHeight);
+                    } else {
+                        overlay.style.removeProperty('--bili-half-height');
+                    }
+                } else if (state.topbarCollapsed) {
+                    // 2nd swipe down when topbar is collapsed: restore titlebar
+                    setTopbarCollapsed(false);
+                }
             }
         } else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.35) {
             vTracking = false;

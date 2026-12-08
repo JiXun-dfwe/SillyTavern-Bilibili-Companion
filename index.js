@@ -372,9 +372,6 @@ function bindEvents() {
         if ('mediaSession' in navigator) {
             try { navigator.mediaSession.playbackState = 'playing'; } catch { /* ignore */ }
         }
-        if (state.commentsExpanded) {
-            setCommentsExpanded(false);
-        }
     });
     videoEl.addEventListener('pause', () => {
         if (!document.hidden) {
@@ -436,6 +433,33 @@ function bindEvents() {
         if (videoEl.paused && !state.commentsExpanded && playerBody.scrollTop > 42) {
             setCommentsExpanded(true);
         }
+    });
+
+    // Swipe up/down on the middle area (controls strip + subtabs) to shrink/restore video to top
+    [document.querySelector('.bili-controls-strip'), document.querySelector('.bili-subtabs')].forEach((bar) => {
+        if (!bar) return;
+        let sx = 0;
+        let sy = 0;
+        let tracking = false;
+        bar.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('button')) return;
+            tracking = true;
+            sx = e.clientX;
+            sy = e.clientY;
+        });
+        bar.addEventListener('pointermove', (e) => {
+            if (!tracking) return;
+            const dx = e.clientX - sx;
+            const dy = e.clientY - sy;
+            if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx) * 1.3) {
+                tracking = false;
+                if (dy < 0) setCommentsExpanded(true);
+                else setCommentsExpanded(false);
+            }
+        });
+        const stopTrack = () => { tracking = false; };
+        bar.addEventListener('pointerup', stopTrack);
+        bar.addEventListener('pointercancel', stopTrack);
     });
 
     // Player strip toggles

@@ -594,6 +594,7 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     overflow-x: auto;
     flex-shrink: 0;
+    touch-action: pan-x;
 }
 
 .bili-subtabs {
@@ -603,6 +604,7 @@
     padding: 4px 10px 0;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     flex-shrink: 0;
+    touch-action: none;
 }
 
 .bili-subtabs-left {

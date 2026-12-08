@@ -358,6 +358,20 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     overflow-x: auto;
     flex-shrink: 0;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.bili-tabs::-webkit-scrollbar,
+.bili-body::-webkit-scrollbar,
+.bili-player-body::-webkit-scrollbar,
+.bili-controls-strip::-webkit-scrollbar,
+.bili-fav-folders::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
 }
 
 .bili-tab {
@@ -384,6 +398,8 @@
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 8px 10px 18px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
 
 .bili-grid {
@@ -709,6 +725,8 @@
     min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
 
 .bili-video-details {
@@ -770,6 +788,8 @@
     overflow-x: auto;
     padding-bottom: 8px;
     margin-bottom: 6px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
 
 /* Comments */
@@ -833,7 +853,34 @@
     font-size: 11px;
     opacity: 0.65;
     display: flex;
-    gap: 10px;
+    align-items: center;
+    gap: 12px;
+    margin-top: 2px;
+}
+
+.bili-like-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    opacity: 0.9;
+}
+
+.bili-like-btn svg {
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+}
+
+.bili-like-btn.liked {
+    color: #fb7299;
+    opacity: 1;
 }
 
 .bili-subreplies {

@@ -287,9 +287,6 @@ function buildUI() {
                 <button id="bili-audio-mode-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-headphones"></i><span>仅音频</span>
                 </button>
-                <button id="bili-sleep-btn" class="bili-pill-btn">
-                    <i class="fa-regular fa-clock"></i><span id="bili-sleep-label">定时</span>
-                </button>
                 <button id="bili-autonext-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-repeat"></i><span>连播</span>
                 </button>
@@ -448,12 +445,34 @@ function bindEvents() {
         }
     });
 
-    // Only auto-expand comments on downward scroll when video is PAUSED
+    // Only auto-expand comments on downward scroll when video is PAUSED; pull down at top restores video
     playerBody.addEventListener('scroll', () => {
         if (videoEl.paused && !state.commentsExpanded && playerBody.scrollTop > 42) {
             setCommentsExpanded(true);
         }
     });
+
+    let pbStartX = 0;
+    let pbStartY = 0;
+    let pbTrack = false;
+    playerBody.addEventListener('pointerdown', (e) => {
+        if (!state.commentsExpanded || playerBody.scrollTop > 2) return;
+        pbTrack = true;
+        pbStartX = e.clientX;
+        pbStartY = e.clientY;
+    });
+    playerBody.addEventListener('pointermove', (e) => {
+        if (!pbTrack) return;
+        const dx = e.clientX - pbStartX;
+        const dy = e.clientY - pbStartY;
+        if (dy > 26 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+            pbTrack = false;
+            setCommentsExpanded(false);
+        }
+    });
+    const stopPbTrack = () => { pbTrack = false; };
+    playerBody.addEventListener('pointerup', stopPbTrack);
+    playerBody.addEventListener('pointercancel', stopPbTrack);
 
     // Video area 4-way swipe gestures (ignore bottom 46px native video control bar)
     const videoBox = document.getElementById('bili-video-box');
@@ -495,15 +514,16 @@ function bindEvents() {
     videoBox.addEventListener('pointerup', stopVTrack);
     videoBox.addEventListener('pointercancel', stopVTrack);
 
-    // Swipe up/down on the middle area (controls strip + subtabs) to shrink/restore video to top
+    // Swipe up/down on the middle area (controls strip + subtabs) to shrink/restore video (works even starting on buttons)
     [document.querySelector('.bili-controls-strip'), document.querySelector('.bili-subtabs')].forEach((bar) => {
         if (!bar) return;
         let sx = 0;
         let sy = 0;
         let tracking = false;
+        let swiped = false;
         bar.addEventListener('pointerdown', (e) => {
-            if (e.target.closest('button')) return;
             tracking = true;
+            swiped = false;
             sx = e.clientX;
             sy = e.clientY;
         });
@@ -511,16 +531,56 @@ function bindEvents() {
             if (!tracking) return;
             const dx = e.clientX - sx;
             const dy = e.clientY - sy;
-            if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx) * 1.3) {
+            if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.2) {
                 tracking = false;
+                swiped = true;
                 if (dy < 0) setCommentsExpanded(true);
                 else setCommentsExpanded(false);
             }
         });
+        bar.addEventListener('click', (e) => {
+            if (swiped) {
+                e.stopPropagation();
+                e.preventDefault();
+                swiped = false;
+            }
+        }, true);
         const stopTrack = () => { tracking = false; };
         bar.addEventListener('pointerup', stopTrack);
         bar.addEventListener('pointercancel', stopTrack);
     });
+
+    // Desktop drag-to-scroll on top tabs bar (since scrollbar is hidden)
+    const tabsBar = overlay.querySelector('.bili-tabs');
+    if (tabsBar) {
+        let tDown = false;
+        let tMoved = false;
+        let tStartX = 0;
+        let tScrollLeft = 0;
+        tabsBar.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'touch') return;
+            tDown = true;
+            tMoved = false;
+            tStartX = e.clientX;
+            tScrollLeft = tabsBar.scrollLeft;
+        });
+        tabsBar.addEventListener('pointermove', (e) => {
+            if (!tDown) return;
+            const dx = e.clientX - tStartX;
+            if (Math.abs(dx) > 4) tMoved = true;
+            if (tMoved) tabsBar.scrollLeft = tScrollLeft - dx;
+        });
+        tabsBar.addEventListener('click', (e) => {
+            if (tMoved) {
+                e.stopPropagation();
+                e.preventDefault();
+                tMoved = false;
+            }
+        }, true);
+        const tUp = () => { tDown = false; };
+        tabsBar.addEventListener('pointerup', tUp);
+        tabsBar.addEventListener('pointercancel', tUp);
+    }
 
     // Player strip toggles
     document.getElementById('bili-danmaku-btn').addEventListener('click', () => {
@@ -549,8 +609,6 @@ function bindEvents() {
             }, { once: true });
         }
     });
-
-    document.getElementById('bili-sleep-btn').addEventListener('click', cycleSleepTimer);
 
     document.getElementById('bili-autonext-btn').addEventListener('click', () => {
         const s = getSettings();
@@ -746,30 +804,24 @@ function clearSleepTimer() {
         state.sleepTimerId = null;
     }
     state.sleepEndAt = 0;
-    const label = document.getElementById('bili-sleep-label');
-    if (label) label.textContent = '定时';
-    document.getElementById('bili-sleep-btn')?.classList.remove('active');
+    const label = document.getElementById('bili-setting-sleep-status');
+    if (label) label.textContent = '';
+    const sel = document.getElementById('bili-setting-sleep');
+    if (sel) sel.value = '0';
 }
 
-function cycleSleepTimer() {
-    const minsLeft = state.sleepEndAt > 0 ? Math.ceil((state.sleepEndAt - Date.now()) / 60000) : 0;
-    let nextMins = 15;
-    if (minsLeft > 0 && minsLeft <= 15) nextMins = 30;
-    else if (minsLeft > 15 && minsLeft <= 30) nextMins = 60;
-    else if (minsLeft > 30) nextMins = 0;
-
-    if (nextMins === 0) {
+function setSleepTimerMinutes(mins) {
+    const mVal = Number(mins) || 0;
+    if (mVal <= 0) {
         clearSleepTimer();
         return;
     }
-
     if (state.sleepTimerId) clearInterval(state.sleepTimerId);
-    state.sleepEndAt = Date.now() + nextMins * 60 * 1000;
-    document.getElementById('bili-sleep-btn')?.classList.add('active');
+    state.sleepEndAt = Date.now() + mVal * 60 * 1000;
 
     const tick = () => {
         const remSec = Math.max(0, Math.ceil((state.sleepEndAt - Date.now()) / 1000));
-        const label = document.getElementById('bili-sleep-label');
+        const label = document.getElementById('bili-setting-sleep-status');
         if (remSec <= 0) {
             const videoEl = document.getElementById('bili-video-el');
             if (videoEl) videoEl.pause();
@@ -779,7 +831,7 @@ function cycleSleepTimer() {
         }
         const m = Math.floor(remSec / 60);
         const s = remSec % 60;
-        if (label) label.textContent = `${m}:${String(s).padStart(2, '0')}`;
+        if (label) label.textContent = `剩余 ${m}:${String(s).padStart(2, '0')}`;
     };
     tick();
     state.sleepTimerId = setInterval(tick, 1000);
@@ -1676,7 +1728,10 @@ function renderComments(hasMore) {
                         </div>
                         <div class="bili-comment-text">${escapeHtml(r.message)}</div>
                         <div class="bili-comment-meta">
-                            <span>👍 ${formatCount(r.like)}</span>
+                            <button class="bili-like-btn" data-like-count="${Number(r.like) || 0}" title="点赞">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.864.046C7.908-.193 7.02.53 6.956 1.466c-.072 1.051-.23 2.016-.428 2.59-.125.36-.479 1.013-1.04 1.639-.557.623-1.282 1.178-2.131 1.41C2.685 7.288 2 7.87 2 8.72v4.001c0 .845.682 1.464 1.448 1.545 1.07.114 1.564.415 2.068.723l.048.03c.272.165.578.348.97.484.397.136.861.217 1.466.217h3.5c.937 0 1.599-.477 1.934-1.064a1.86 1.86 0 0 0 .254-.912c0-.152-.023-.312-.077-.464.201-.263.38-.578.488-.901.11-.33.172-.762.004-1.149.069-.13.12-.269.159-.403.077-.27.113-.568.113-.857 0-.288-.036-.585-.113-.856a2.144 2.144 0 0 0-.138-.362 1.9 1.9 0 0 0 .234-1.734c-.206-.592-.682-1.1-1.2-1.272-.847-.282-1.803-.276-2.516-.211a9.84 9.84 0 0 0-.443.05 9.365 9.365 0 0 0-.062-4.509A1.38 1.38 0 0 0 9.125.111L8.864.046zM11.5 14.721H8c-.51 0-.863-.069-1.14-.164-.281-.097-.506-.228-.776-.393l-.04-.024c-.555-.339-1.198-.731-2.49-.868-.333-.036-.554-.29-.554-.55V8.72c0-.254.226-.543.62-.65 1.095-.3 1.977-.996 2.614-1.708.635-.71 1.064-1.475 1.238-1.978.243-.7.407-1.768.482-2.85.025-.362.36-.594.667-.518l.262.066c.16.04.258.143.288.255a8.34 8.34 0 0 1-.145 4.725.5.5 0 0 0 .595.644l.003-.001.014-.003.058-.014a8.908 8.908 0 0 1 1.036-.157c.663-.06 1.457-.054 2.11.164.175.058.45.3.57.65.107.308.087.67-.266 1.022l-.353.353.353.354c.043.043.105.141.154.315.048.167.075.37.075.581 0 .212-.027.414-.075.582-.05.174-.111.272-.154.315l-.353.353.353.354c.047.047.109.177.005.488a2.224 2.224 0 0 1-.505.805l-.353.353.353.354c.006.005.041.05.041.17a.866.866 0 0 1-.121.416c-.165.288-.503.56-1.066.56z"/></svg>
+                                <span>${formatCount(r.like)}</span>
+                            </button>
                             <span>${formatTime(r.ctime)}</span>
                             ${r.location ? `<span>${escapeHtml(r.location)}</span>` : ''}
                         </div>
@@ -1693,6 +1748,14 @@ function renderComments(hasMore) {
         `;
     }
 
+    panel.querySelectorAll('.bili-like-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const isLiked = btn.classList.toggle('liked');
+            const base = Number(btn.dataset.likeCount) || 0;
+            const span = btn.querySelector('span');
+            if (span) span.textContent = formatCount(isLiked ? base + 1 : base);
+        });
+    });
     document.getElementById('bili-comment-login-btn')?.addEventListener('click', openLoginModal);
     document.getElementById('bili-sort-hot')?.addEventListener('click', () => {
         if (state.comments.sort === 2) return;
@@ -1844,6 +1907,18 @@ function buildSettingsUI() {
                         </select>
                     </div>
                     <div style="margin-top:8px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <label for="bili-setting-sleep" style="font-size:12px;opacity:0.85;">定时关闭播放：</label>
+                            <span id="bili-setting-sleep-status" style="font-size:11px;color:#fb7299;"></span>
+                        </div>
+                        <select id="bili-setting-sleep" class="text_pole">
+                            <option value="0">关闭</option>
+                            <option value="15">15 分钟后暂停</option>
+                            <option value="30">30 分钟后暂停</option>
+                            <option value="60">60 分钟后暂停</option>
+                        </select>
+                    </div>
+                    <div style="margin-top:8px;">
                         <label for="bili-setting-sessdata" style="font-size:12px;opacity:0.85;">
                             SESSDATA Cookie（推荐直接在面板点右上角头像扫码登录）：
                         </label>
@@ -1875,6 +1950,10 @@ function buildSettingsUI() {
     document.getElementById('bili-setting-default-size').addEventListener('change', (e) => {
         getSettings().defaultSize = e.target.value;
         saveSettingsDebounced();
+    });
+
+    document.getElementById('bili-setting-sleep').addEventListener('change', (e) => {
+        setSleepTimerMinutes(Number(e.target.value));
     });
 
     document.getElementById('bili-setting-save').addEventListener('click', async () => {

@@ -531,7 +531,7 @@ function bindEvents() {
             }
         } else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.35) {
             vTracking = false;
-            if (dx < 0) playNextInQueue();
+            if (dx < 0) backToFeed();
             else playPrevInHistory();
         }
     });

@@ -180,8 +180,8 @@ function buildUI() {
     miniBar.id = 'bili-mini-bar';
     miniBar.innerHTML = `
         <div id="bili-mini-drag" class="bili-mini-drag">
-            <img id="bili-mini-cover" class="bili-mini-cover" alt="" />
-            <div class="bili-mini-info">
+            <img id="bili-mini-cover" class="bili-mini-cover" alt="" title="点击收起/展开圆形悬浮球" />
+            <div id="bili-mini-info" class="bili-mini-info" title="点击展开面板">
                 <div id="bili-mini-title" class="bili-mini-title">Bilibili 后台播放中</div>
                 <div id="bili-mini-sub" class="bili-mini-sub"></div>
             </div>
@@ -189,7 +189,6 @@ function buildUI() {
         <div class="bili-mini-controls">
             <button id="bili-mini-play" class="bili-icon-btn"><i class="fa-solid fa-pause"></i></button>
             <button id="bili-mini-next" class="bili-icon-btn"><i class="fa-solid fa-forward-step"></i></button>
-            <button id="bili-mini-orb" class="bili-icon-btn" title="缩成圆形"><i class="fa-regular fa-circle"></i></button>
             <button id="bili-mini-expand" class="bili-icon-btn"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
             <button id="bili-mini-close" class="bili-icon-btn"><i class="fa-solid fa-xmark"></i></button>
         </div>
@@ -279,12 +278,6 @@ function buildUI() {
                 <button id="bili-audio-mode-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-headphones"></i><span>仅音频</span>
                 </button>
-                <button id="bili-pip-btn" class="bili-pill-btn" title="系统画中画小窗（切出酒馆可继续看）">
-                    <i class="fa-regular fa-clone"></i><span>画中画</span>
-                </button>
-                <button id="bili-keepalive-btn" class="bili-pill-btn" title="切出酒馆后尽量保持后台播放">
-                    <i class="fa-solid fa-shield-halved"></i><span>保活</span>
-                </button>
                 <button id="bili-autonext-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-repeat"></i><span>连播</span>
                 </button>
@@ -360,10 +353,6 @@ function bindEvents() {
     document.getElementById('bili-bg-play-btn').addEventListener('click', minimizeToMiniBar);
 
     setupMiniBarDrag();
-    document.getElementById('bili-mini-orb').addEventListener('click', () => {
-        state.miniOrb = true;
-        document.getElementById('bili-mini-bar').classList.add('bili-orb');
-    });
     document.getElementById('bili-mini-expand').addEventListener('click', () => openDrawer('half'));
     document.getElementById('bili-mini-next').addEventListener('click', () => playNextInQueue());
     document.getElementById('bili-mini-play').addEventListener('click', () => {
@@ -510,44 +499,6 @@ function bindEvents() {
         s.audioOnly = !s.audioOnly;
         saveSettingsDebounced();
         syncToggleButtons();
-    });
-
-    document.getElementById('bili-keepalive-btn').addEventListener('click', () => {
-        const s = getSettings();
-        s.bgKeepAlive = !s.bgKeepAlive;
-        saveSettingsDebounced();
-        syncToggleButtons();
-        if (!s.bgKeepAlive) stopKeepAliveAudio();
-        else if (!videoEl.paused) ensureKeepAliveAudio();
-    });
-
-    document.getElementById('bili-pip-btn').addEventListener('click', async () => {
-        if (videoEl.readyState < 1) {
-            if (typeof toastr !== 'undefined') toastr.info('请先开始播放视频后再开启画中画');
-            return;
-        }
-        try {
-            if (document.pictureInPictureElement) {
-                await document.exitPictureInPicture();
-                return;
-            }
-            if (document.pictureInPictureEnabled && !videoEl.disablePictureInPicture && typeof videoEl.requestPictureInPicture === 'function') {
-                await videoEl.requestPictureInPicture();
-                return;
-            }
-            if (typeof videoEl.webkitSupportsPresentationMode === 'function' && videoEl.webkitSupportsPresentationMode('picture-in-picture')) {
-                const mode = videoEl.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
-                videoEl.webkitSetPresentationMode(mode);
-                return;
-            }
-        } catch {
-            // Fall through to built-in floating mini-bar fallback
-        }
-        // Fallback when mobile WebView/browser doesn't allow system PiP
-        minimizeToMiniBar();
-        if (typeof toastr !== 'undefined') {
-            toastr.info('当前浏览器不支持系统画中画，已切换为悬浮小窗（已开启保活）');
-        }
     });
 
     document.getElementById('bili-autonext-btn').addEventListener('click', () => {
@@ -722,11 +673,12 @@ function setupMiniBarDrag() {
         miniBar.style.bottom = 'auto';
     });
 
-    const onUp = () => {
+    const onUp = (e) => {
         if (active && !moved) {
-            if (state.miniOrb) {
-                state.miniOrb = false;
-                miniBar.classList.remove('bili-orb');
+            const clickedCover = e.target.closest('#bili-mini-cover');
+            if (state.miniOrb || clickedCover) {
+                state.miniOrb = !state.miniOrb;
+                miniBar.classList.toggle('bili-orb', state.miniOrb);
             } else {
                 openDrawer(state.viewSize === 'full' ? 'full' : 'half');
             }
@@ -1664,10 +1616,16 @@ function buildSettingsUI() {
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content">
-                    <label class="checkbox_label" for="bili-setting-fab">
-                        <input id="bili-setting-fab" type="checkbox" ${settings.showFab ? 'checked' : ''} />
-                        <span>显示右下角悬浮“B站”按钮</span>
-                    </label>
+                    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+                        <label class="checkbox_label" for="bili-setting-fab" style="margin:0;">
+                            <input id="bili-setting-fab" type="checkbox" ${settings.showFab ? 'checked' : ''} />
+                            <span>桌面悬浮“B站”按钮</span>
+                        </label>
+                        <label class="checkbox_label" for="bili-setting-keepalive" style="margin:0;">
+                            <input id="bili-setting-keepalive" type="checkbox" ${settings.bgKeepAlive ? 'checked' : ''} />
+                            <span>后台音频保活</span>
+                        </label>
+                    </div>
                     <div style="margin-top:8px;">
                         <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;">默认打开模式：</label>
                         <select id="bili-setting-default-size" class="text_pole">
@@ -1681,9 +1639,9 @@ function buildSettingsUI() {
                         </label>
                         <input id="bili-setting-sessdata" class="text_pole" type="password" placeholder="留空或粘贴 SESSDATA" value="${escapeHtml(settings.sessdata)}" />
                     </div>
-                    <div style="margin-top:8px;display:flex;gap:8px;">
-                        <button id="bili-setting-save" class="menu_button">保存并应用</button>
-                        <button id="bili-setting-open" class="menu_button">打开 B 站面板</button>
+                    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                        <button id="bili-setting-save" class="menu_button" style="width:auto;flex:1;">保存设置</button>
+                        <button id="bili-setting-open" class="menu_button" style="width:auto;flex:1;">打开 B 站面板</button>
                     </div>
                 </div>
             </div>
@@ -1695,6 +1653,13 @@ function buildSettingsUI() {
         getSettings().showFab = e.target.checked;
         saveSettingsDebounced();
         applyFabVisibility();
+    });
+
+    document.getElementById('bili-setting-keepalive').addEventListener('change', (e) => {
+        getSettings().bgKeepAlive = e.target.checked;
+        saveSettingsDebounced();
+        syncToggleButtons();
+        if (!e.target.checked) stopKeepAliveAudio();
     });
 
     document.getElementById('bili-setting-default-size').addEventListener('change', (e) => {

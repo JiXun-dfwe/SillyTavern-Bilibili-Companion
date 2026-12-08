@@ -1,11 +1,11 @@
-/* Floating trigger button */
+/* Floating trigger button (desktop; hidden on mobile, open via extensions menu/panel) */
 #bili-fab {
     position: fixed;
-    right: max(14px, env(safe-area-inset-right));
-    bottom: max(76px, calc(64px + env(safe-area-inset-bottom)));
+    right: 16px;
+    bottom: 76px;
     z-index: 9000;
-    width: 46px;
-    height: 46px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.22);
     background: #fb7299;
@@ -18,6 +18,12 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     transition: transform 0.15s ease, opacity 0.2s ease;
+}
+
+@media (max-width: 767px) {
+    #bili-fab {
+        display: none !important;
+    }
 }
 
 #bili-fab:active {
@@ -101,7 +107,7 @@
     object-fit: cover;
     background: #1d1e26;
     flex-shrink: 0;
-    pointer-events: none;
+    cursor: pointer;
     display: block;
 }
 
@@ -217,7 +223,7 @@
 .bili-drag-handle {
     display: none;
     position: relative;
-    height: 16px;
+    height: 10px;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
@@ -229,7 +235,7 @@
 #bili-resize-handle::before {
     content: "";
     position: absolute;
-    inset: -12px 34px 0 0;
+    inset: -6px 32px 0 0;
 }
 
 #bili-overlay.bili-half .bili-drag-handle {
@@ -237,10 +243,10 @@
 }
 
 .bili-drag-pill {
-    width: 34px;
-    height: 3px;
+    width: 28px;
+    height: 2.5px;
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.26);
 }
 
 /* Header (also acts as window drag handle in half mode) */

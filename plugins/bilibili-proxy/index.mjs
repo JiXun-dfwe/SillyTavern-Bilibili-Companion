@@ -338,11 +338,33 @@ function normalizeVideoItem(item) {
     };
 }
 
-async function resolvePlayableUrl(bvid, cid, epId = 0) {
-    const key = epId ? `pgc:${epId}:${cid}` : `${bvid}:${cid}`;
+async function resolvePlayableUrl(bvid, cid, epId = 0, audioOnly = false) {
+    const key = `${epId ? `pgc:${epId}` : bvid}:${cid}:${audioOnly ? 'a' : 'v'}`;
     const cached = playUrlCache.get(key);
     if (cached && Date.now() < cached.expiresAt) {
         return cached.url;
+    }
+
+    if (audioOnly) {
+        try {
+            const params = epId
+                ? { ep_id: epId, cid, qn: 64, fnval: 16, fnver: 0, fourk: 0 }
+                : { bvid, cid, qn: 64, fnval: 16, fnver: 0, fourk: 0 };
+            const q = await signWbiParams(params);
+            const endpoint = epId
+                ? `https://api.bilibili.com/pgc/player/web/v2/playurl?${q}`
+                : `https://api.bilibili.com/x/player/wbi/playurl?${q}`;
+            const json = await biliFetchJson(endpoint);
+            const dash = json?.data?.dash || json?.result?.video_info?.dash || json?.result?.dash;
+            const audioStream = Array.isArray(dash?.audio) && dash.audio.length > 0 ? dash.audio[0] : null;
+            const audioUrl = audioStream?.baseUrl || audioStream?.base_url;
+            if (audioUrl) {
+                playUrlCache.set(key, { url: audioUrl, expiresAt: Date.now() + PLAY_URL_TTL_MS });
+                return audioUrl;
+            }
+        } catch {
+            // Fallback to single-stream MP4 below
+        }
     }
 
     if (epId) {
@@ -869,11 +891,12 @@ export async function init(router) {
             const bvid = String(req.query.bvid || '').trim();
             const cid = Number(req.query.cid);
             const epId = Number(req.query.ep_id) || 0;
+            const audioOnly = req.query.audio === '1';
             if ((!bvid || !cid)) {
                 return res.status(400).send('Invalid bvid or cid');
             }
 
-            const mp4Url = await resolvePlayableUrl(bvid, cid, epId);
+            const mp4Url = await resolvePlayableUrl(bvid, cid, epId, audioOnly);
             await ensureBuvid();
 
             const headers = {
@@ -888,8 +911,8 @@ export async function init(router) {
 
             let upstream = await fetch(mp4Url, { headers, signal: controller.signal });
             if (upstream.status === 403 || upstream.status === 410) {
-                playUrlCache.delete(epId ? `pgc:${epId}:${cid}` : `${bvid}:${cid}`);
-                const freshUrl = await resolvePlayableUrl(bvid, cid, epId);
+                playUrlCache.delete(`${epId ? `pgc:${epId}` : bvid}:${cid}:${audioOnly ? 'a' : 'v'}`);
+                const freshUrl = await resolvePlayableUrl(bvid, cid, epId, audioOnly);
                 upstream = await fetch(freshUrl, { headers, signal: controller.signal });
             }
             if (!upstream.ok && upstream.status !== 206) {
@@ -1108,6 +1131,109 @@ export async function init(router) {
         wbiCache = { mixinKey: '', expiresAt: 0 };
         playUrlCache.clear();
         res.json({ ok: true });
+    });
+
+    // 相关推荐视频
+    router.get('/related', async (req, res) => {
+        try {
+            const bvid = String(req.query.bvid || '').trim();
+            if (!/^BV[0-9A-Za-z]+$/.test(bvid)) {
+                return res.json({ ok: true, items: [] });
+            }
+            const json = await biliFetchJson(`https://api.bilibili.com/x/web-interface/archive/related?bvid=${encodeURIComponent(bvid)}`);
+            const items = (json?.data || []).slice(0, 12).map(normalizeVideoItem);
+            res.json({ ok: true, items });
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err.message });
+        }
+    });
+
+    // 我的收藏夹列表
+    router.get('/fav/folders', async (_req, res) => {
+        try {
+            const nav = await biliFetchJson('https://api.bilibili.com/x/web-interface/nav');
+            const mid = nav?.data?.mid;
+            if (!mid) return res.status(401).json({ ok: false, error: '请先登录 B 站账号' });
+            const json = await biliFetchJson(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${mid}`);
+            if (json?.code !== 0) throw new Error(json?.message || '获取收藏夹失败');
+            const folders = (json?.data?.list || []).map((f) => ({
+                id: f.id,
+                title: f.title,
+                count: f.media_count || 0,
+            }));
+            res.json({ ok: true, folders });
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err.message });
+        }
+    });
+
+    // 收藏夹内容
+    router.get('/fav/list', async (req, res) => {
+        try {
+            const mediaId = Number(req.query.media_id);
+            const page = Math.max(1, Number(req.query.page) || 1);
+            if (!mediaId) return res.status(400).json({ ok: false, error: 'Missing media_id' });
+            const json = await biliFetchJson(`https://api.bilibili.com/x/v3/fav/resource/list?media_id=${mediaId}&pn=${page}&ps=20&platform=web`);
+            if (json?.code !== 0) throw new Error(json?.message || '获取收藏内容失败');
+            const items = (json?.data?.medias || [])
+                .filter((m) => m.bvid && m.attr !== 9)
+                .map((m) => ({
+                    bvid: m.bvid,
+                    aid: m.id,
+                    title: m.title,
+                    pic: (m.cover || '').replace(/^http:/, 'https:'),
+                    author: m.upper?.name || '',
+                    duration: formatDuration(m.duration),
+                    play: m.cnt_info?.play || 0,
+                }));
+            res.json({ ok: true, items, hasMore: Boolean(json?.data?.has_more) });
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err.message });
+        }
+    });
+
+    // 稍后再看
+    router.get('/toview', async (_req, res) => {
+        try {
+            const json = await biliFetchJson('https://api.bilibili.com/x/v2/history/toview/web');
+            if (json?.code === -101) return res.status(401).json({ ok: false, error: '请先登录 B 站账号' });
+            if (json?.code !== 0) throw new Error(json?.message || '获取稍后再看失败');
+            const items = (json?.data?.list || [])
+                .filter((it) => it.bvid)
+                .map(normalizeVideoItem);
+            res.json({ ok: true, items });
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err.message });
+        }
+    });
+
+    // 观看历史
+    router.get('/history', async (req, res) => {
+        try {
+            const max = Number(req.query.max) || 0;
+            const viewAt = Number(req.query.view_at) || 0;
+            const json = await biliFetchJson(`https://api.bilibili.com/x/web-interface/history/cursor?max=${max}&view_at=${viewAt}&ps=20&business=archive`);
+            if (json?.code === -101) return res.status(401).json({ ok: false, error: '请先登录 B 站账号' });
+            if (json?.code !== 0) throw new Error(json?.message || '获取观看历史失败');
+            const items = (json?.data?.list || [])
+                .filter((it) => it.history?.bvid)
+                .map((it) => ({
+                    bvid: it.history.bvid,
+                    aid: it.history.oid || 0,
+                    title: it.title,
+                    pic: (it.cover || '').replace(/^http:/, 'https:'),
+                    author: it.author_name || '',
+                    duration: formatDuration(it.duration),
+                    play: it.progress > 0 ? `看到 ${formatDuration(it.progress)}` : '历史',
+                }));
+            res.json({
+                ok: true,
+                items,
+                cursor: json?.data?.cursor || { max: 0, view_at: 0 },
+            });
+        } catch (err) {
+            res.status(502).json({ ok: false, error: err.message });
+        }
     });
 
     // 视频 / 番剧弹幕列表

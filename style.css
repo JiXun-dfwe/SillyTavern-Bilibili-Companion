@@ -537,6 +537,7 @@
     flex-shrink: 0;
     transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, padding 0.26s cubic-bezier(0.22, 1, 0.36, 1);
     overflow: hidden;
+    touch-action: none;
 }
 
 #bili-danmaku-layer {
@@ -761,6 +762,14 @@
     border-color: #fb7299;
     background: rgba(251, 114, 153, 0.2);
     color: #ff9db9;
+}
+
+.bili-fav-folders {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    margin-bottom: 6px;
 }
 
 /* Comments */

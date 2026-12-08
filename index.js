@@ -30,6 +30,12 @@ const state = {
     shouldBePlaying: false,
     keepAliveCtx: null,
     currentVideo: null,
+    playHistory: [],
+    favFolders: [],
+    favMediaId: 0,
+    historyCursor: { max: 0, view_at: 0 },
+    sleepEndAt: 0,
+    sleepTimerId: null,
     hlsInstance: null,
     liveDanmuSource: null,
     danmaku: {
@@ -224,11 +230,14 @@ function buildUI() {
                 </button>
             </div>
             <div class="bili-tabs">
-                <button class="bili-tab active" data-mode="rcmd">首页推荐</button>
+                <button class="bili-tab active" data-mode="rcmd">推荐</button>
                 <button class="bili-tab" data-mode="popular">热门</button>
-                <button class="bili-tab" data-mode="ranking">全站排行</button>
+                <button class="bili-tab" data-mode="ranking">排行</button>
                 <button class="bili-tab" data-mode="bangumi">番剧</button>
                 <button class="bili-tab" data-mode="live">直播</button>
+                <button class="bili-tab" data-mode="fav">收藏</button>
+                <button class="bili-tab" data-mode="toview">稍后再看</button>
+                <button class="bili-tab" data-mode="history">历史</button>
             </div>
             <div id="bili-body" class="bili-body">
                 <div id="bili-feed-content"></div>
@@ -278,6 +287,9 @@ function buildUI() {
                 <button id="bili-audio-mode-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-headphones"></i><span>仅音频</span>
                 </button>
+                <button id="bili-sleep-btn" class="bili-pill-btn">
+                    <i class="fa-regular fa-clock"></i><span id="bili-sleep-label">定时</span>
+                </button>
                 <button id="bili-autonext-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-repeat"></i><span>连播</span>
                 </button>
@@ -292,11 +304,8 @@ function buildUI() {
             <div class="bili-subtabs">
                 <div class="bili-subtabs-left">
                     <button class="bili-subtab active" data-subtab="comments" id="bili-comments-tab-btn">评论</button>
-                    <button class="bili-subtab" data-subtab="info">简介 / 选集</button>
+                    <button class="bili-subtab" data-subtab="info">简介 / 选集 / 相关</button>
                 </div>
-                <button id="bili-expand-comments-btn" class="bili-pill-btn" style="height:22px;font-size:11px;margin-bottom:4px;">
-                    <i class="fa-solid fa-angles-up"></i><span>展开评论</span>
-                </button>
             </div>
 
             <div id="bili-player-body" class="bili-player-body">
@@ -322,14 +331,7 @@ function buildUI() {
 function setCommentsExpanded(expanded) {
     state.commentsExpanded = Boolean(expanded);
     const box = document.getElementById('bili-video-box');
-    const btn = document.getElementById('bili-expand-comments-btn');
     if (box) box.classList.toggle('bili-video-collapsed', state.commentsExpanded);
-    if (btn) {
-        btn.classList.toggle('active', state.commentsExpanded);
-        btn.innerHTML = state.commentsExpanded
-            ? '<i class="fa-solid fa-angles-down"></i><span>还原视频</span>'
-            : '<i class="fa-solid fa-angles-up"></i><span>展开评论</span>';
-    }
 }
 
 function bindEvents() {
@@ -446,17 +448,52 @@ function bindEvents() {
         }
     });
 
-    // Manual secondary expand toggle for comments
-    document.getElementById('bili-expand-comments-btn').addEventListener('click', () => {
-        setCommentsExpanded(!state.commentsExpanded);
-    });
-
     // Only auto-expand comments on downward scroll when video is PAUSED
     playerBody.addEventListener('scroll', () => {
         if (videoEl.paused && !state.commentsExpanded && playerBody.scrollTop > 42) {
             setCommentsExpanded(true);
         }
     });
+
+    // Video area 4-way swipe gestures (ignore bottom 46px native video control bar)
+    const videoBox = document.getElementById('bili-video-box');
+    let vx = 0;
+    let vy = 0;
+    let vTracking = false;
+    videoBox.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button, input')) return;
+        const rect = videoBox.getBoundingClientRect();
+        if (!getSettings().audioOnly && e.clientY > rect.bottom - 46) return;
+        vTracking = true;
+        vx = e.clientX;
+        vy = e.clientY;
+    });
+    videoBox.addEventListener('pointermove', (e) => {
+        if (!vTracking) return;
+        const dx = e.clientX - vx;
+        const dy = e.clientY - vy;
+        if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+            vTracking = false;
+            if (dy < 0) {
+                setCommentsExpanded(true);
+            } else {
+                // Swipe down on video: snap window bottom tightly to fit video without hiding it
+                const topbarH = document.getElementById('bili-player-topbar')?.offsetHeight || 40;
+                const boxH = videoBox.offsetHeight || 200;
+                const handleH = document.getElementById('bili-resize-handle')?.offsetHeight || 10;
+                const tightH = topbarH + boxH + handleH + 4;
+                if (state.viewSize !== 'half') applySizeMode('half');
+                overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
+            }
+        } else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+            vTracking = false;
+            if (dx < 0) playNextInQueue();
+            else playPrevInHistory();
+        }
+    });
+    const stopVTrack = () => { vTracking = false; };
+    videoBox.addEventListener('pointerup', stopVTrack);
+    videoBox.addEventListener('pointercancel', stopVTrack);
 
     // Swipe up/down on the middle area (controls strip + subtabs) to shrink/restore video to top
     [document.querySelector('.bili-controls-strip'), document.querySelector('.bili-subtabs')].forEach((bar) => {
@@ -499,7 +536,21 @@ function bindEvents() {
         s.audioOnly = !s.audioOnly;
         saveSettingsDebounced();
         syncToggleButtons();
+        // Switch between true DASH audio-only stream (&audio=1) and full MP4 for non-live videos
+        if (state.currentVideo && !state.currentVideo.isLive && state.currentVideo.streamUrl) {
+            const curTime = videoEl.currentTime || 0;
+            const wasPlaying = !videoEl.paused;
+            const nextSrc = s.audioOnly ? `${state.currentVideo.streamUrl}&audio=1` : state.currentVideo.streamUrl;
+            videoEl.src = nextSrc;
+            videoEl.load();
+            videoEl.addEventListener('loadedmetadata', () => {
+                if (curTime > 0) videoEl.currentTime = curTime;
+                if (wasPlaying) videoEl.play().catch(() => {});
+            }, { once: true });
+        }
     });
+
+    document.getElementById('bili-sleep-btn').addEventListener('click', cycleSleepTimer);
 
     document.getElementById('bili-autonext-btn').addEventListener('click', () => {
         const s = getSettings();
@@ -687,6 +738,51 @@ function setupMiniBarDrag() {
     };
     dragZone.addEventListener('pointerup', onUp);
     dragZone.addEventListener('pointercancel', () => { active = false; });
+}
+
+function clearSleepTimer() {
+    if (state.sleepTimerId) {
+        clearInterval(state.sleepTimerId);
+        state.sleepTimerId = null;
+    }
+    state.sleepEndAt = 0;
+    const label = document.getElementById('bili-sleep-label');
+    if (label) label.textContent = '定时';
+    document.getElementById('bili-sleep-btn')?.classList.remove('active');
+}
+
+function cycleSleepTimer() {
+    const minsLeft = state.sleepEndAt > 0 ? Math.ceil((state.sleepEndAt - Date.now()) / 60000) : 0;
+    let nextMins = 15;
+    if (minsLeft > 0 && minsLeft <= 15) nextMins = 30;
+    else if (minsLeft > 15 && minsLeft <= 30) nextMins = 60;
+    else if (minsLeft > 30) nextMins = 0;
+
+    if (nextMins === 0) {
+        clearSleepTimer();
+        return;
+    }
+
+    if (state.sleepTimerId) clearInterval(state.sleepTimerId);
+    state.sleepEndAt = Date.now() + nextMins * 60 * 1000;
+    document.getElementById('bili-sleep-btn')?.classList.add('active');
+
+    const tick = () => {
+        const remSec = Math.max(0, Math.ceil((state.sleepEndAt - Date.now()) / 1000));
+        const label = document.getElementById('bili-sleep-label');
+        if (remSec <= 0) {
+            const videoEl = document.getElementById('bili-video-el');
+            if (videoEl) videoEl.pause();
+            clearSleepTimer();
+            if (typeof toastr !== 'undefined') toastr.info('定时关闭时间到，已暂停播放');
+            return;
+        }
+        const m = Math.floor(remSec / 60);
+        const s = remSec % 60;
+        if (label) label.textContent = `${m}:${String(s).padStart(2, '0')}`;
+    };
+    tick();
+    state.sleepTimerId = setInterval(tick, 1000);
 }
 
 function ensureKeepAliveAudio() {
@@ -1004,10 +1100,47 @@ async function loadFeed(reset = false) {
     if (reset) {
         state.page = 1;
         state.items = [];
+        state.historyCursor = { max: 0, view_at: 0 };
         document.getElementById('bili-feed-content').innerHTML = '<div class="bili-status">加载中...</div>';
     }
 
     try {
+        if (state.mode === 'fav') {
+            if (reset || state.favFolders.length === 0) {
+                const fData = await fetchJsonSafe(`${API_BASE}/fav/folders`);
+                state.favFolders = fData.folders || [];
+                if (!state.favMediaId || !state.favFolders.some((f) => f.id === state.favMediaId)) {
+                    state.favMediaId = state.favFolders[0]?.id || 0;
+                }
+            }
+            if (!state.favMediaId) {
+                document.getElementById('bili-feed-content').innerHTML = '<div class="bili-status">暂无收藏夹</div>';
+                return [];
+            }
+            const data = await fetchJsonSafe(`${API_BASE}/fav/list?media_id=${state.favMediaId}&page=${state.page}`);
+            const newItems = Array.isArray(data.items) ? data.items : [];
+            state.items = reset ? newItems : [...state.items, ...newItems];
+            renderFeed(Boolean(data.hasMore));
+            return newItems;
+        }
+
+        if (state.mode === 'toview') {
+            const data = await fetchJsonSafe(`${API_BASE}/toview`);
+            state.items = Array.isArray(data.items) ? data.items : [];
+            renderFeed(false);
+            return state.items;
+        }
+
+        if (state.mode === 'history') {
+            const { max, view_at } = state.historyCursor;
+            const data = await fetchJsonSafe(`${API_BASE}/history?max=${max}&view_at=${view_at}`);
+            const newItems = Array.isArray(data.items) ? data.items : [];
+            if (data.cursor) state.historyCursor = data.cursor;
+            state.items = reset ? newItems : [...state.items, ...newItems];
+            renderFeed(newItems.length > 0);
+            return newItems;
+        }
+
         let url = '';
         if (state.mode === 'rcmd') {
             url = `${API_BASE}/rcmd?page=${state.page}`;
@@ -1045,8 +1178,24 @@ async function loadFeed(reset = false) {
 
 function renderFeed(hasMore) {
     const container = document.getElementById('bili-feed-content');
+    const favBarHtml = state.mode === 'fav' && state.favFolders.length > 0
+        ? `<div class="bili-fav-folders">
+            ${state.favFolders.map((f) => `
+                <button class="bili-pill-btn ${f.id === state.favMediaId ? 'active' : ''}" data-fid="${f.id}">
+                    ${escapeHtml(f.title)} (${f.count})
+                </button>
+            `).join('')}
+           </div>`
+        : '';
+
     if (state.items.length === 0) {
-        container.innerHTML = '<div class="bili-status">没有找到相关视频</div>';
+        container.innerHTML = `${favBarHtml}<div class="bili-status">暂无内容</div>`;
+        container.querySelectorAll('[data-fid]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                state.favMediaId = Number(btn.dataset.fid);
+                loadFeed(true);
+            });
+        });
         return;
     }
 
@@ -1082,9 +1231,17 @@ function renderFeed(hasMore) {
     }).join('');
 
     container.innerHTML = `
+        ${favBarHtml}
         <div class="bili-grid">${cardsHtml}</div>
         ${hasMore ? '<div class="bili-load-more-wrap"><button id="bili-load-more" class="bili-btn">加载更多</button></div>' : ''}
     `;
+
+    container.querySelectorAll('[data-fid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.favMediaId = Number(btn.dataset.fid);
+            loadFeed(true);
+        });
+    });
 
     container.querySelectorAll('.bili-card').forEach((card) => {
         card.addEventListener('click', () => {
@@ -1128,6 +1285,17 @@ function updateMediaSession(v) {
     } catch {
         // ignore
     }
+}
+
+async function playPrevInHistory() {
+    if (state.playHistory.length > 0) {
+        const prev = state.playHistory.pop();
+        if (prev?.bvid) {
+            await openVideo(prev.bvid, prev.cid || null, true);
+            return;
+        }
+    }
+    backToFeed();
 }
 
 async function playNextInQueue() {
@@ -1182,10 +1350,14 @@ function switchPlayerSubtab(tab) {
     }
 }
 
-async function openVideo(bvid, cid = null) {
+async function openVideo(bvid, cid = null, fromHistory = false) {
     destroyHls();
     stopLiveDanmaku();
     clearDanmakuLayer();
+    if (!fromHistory && state.currentVideo?.bvid && state.currentVideo.bvid !== bvid && !state.currentVideo.isBangumi && !state.currentVideo.isLive) {
+        state.playHistory.push({ bvid: state.currentVideo.bvid, cid: state.currentVideo.cid });
+        if (state.playHistory.length > 30) state.playHistory.shift();
+    }
     const feedView = document.getElementById('bili-feed-view');
     const playerView = document.getElementById('bili-player-view');
     const detailsEl = document.getElementById('bili-video-details');
@@ -1210,7 +1382,7 @@ async function openVideo(bvid, cid = null) {
 
         document.getElementById('bili-player-header-title').textContent = v.title;
         videoEl.poster = proxyImg(v.pic);
-        videoEl.src = v.streamUrl;
+        videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
         videoEl.play().catch(() => {});
         syncToggleButtons();
@@ -1240,6 +1412,7 @@ async function openVideo(bvid, cid = null) {
             </div>
             ${pagesHtml}
             ${v.desc ? `<div class="bili-video-desc">${escapeHtml(v.desc)}</div>` : ''}
+            <div id="bili-related-wrap"></div>
         `;
 
         detailsEl.querySelectorAll('.bili-page-chip').forEach((chip) => {
@@ -1248,8 +1421,45 @@ async function openVideo(bvid, cid = null) {
 
         loadComments(v.aid, true);
         loadVideoDanmaku(v.cid);
+        loadRelatedVideos(v.bvid);
     } catch (err) {
         commentsEl.innerHTML = `<div class="bili-status">视频加载失败：${escapeHtml(err.message)}</div>`;
+    }
+}
+
+async function loadRelatedVideos(bvid) {
+    const wrap = document.getElementById('bili-related-wrap');
+    if (!wrap || !bvid) return;
+    try {
+        const data = await fetchJsonSafe(`${API_BASE}/related?bvid=${encodeURIComponent(bvid)}`);
+        const list = Array.isArray(data.items) ? data.items : [];
+        if (list.length === 0) return;
+
+        wrap.innerHTML = `
+            <div style="font-size:12.5px;font-weight:600;margin:6px 0 8px;">相关推荐</div>
+            <div class="bili-grid">
+                ${list.map((it) => `
+                    <div class="bili-card" data-rel-bvid="${escapeHtml(it.bvid)}">
+                        <div class="bili-thumb-wrap">
+                            <img class="bili-thumb" loading="lazy" src="${proxyImg(it.pic)}" alt="" />
+                            <div class="bili-thumb-meta">
+                                <span>▶ ${formatCount(it.play)}</span>
+                                <span>${escapeHtml(it.duration)}</span>
+                            </div>
+                        </div>
+                        <div class="bili-card-info">
+                            <div class="bili-card-title">${escapeHtml(it.title)}</div>
+                            <div class="bili-card-author">UP: ${escapeHtml(it.author)}</div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        wrap.querySelectorAll('[data-rel-bvid]').forEach((card) => {
+            card.addEventListener('click', () => openVideo(card.dataset.relBvid));
+        });
+    } catch {
+        // ignore related videos error
     }
 }
 
@@ -1281,7 +1491,7 @@ async function openBangumi(seasonId, epId = 0) {
 
         document.getElementById('bili-player-header-title').textContent = v.title;
         videoEl.poster = proxyImg(v.pic);
-        videoEl.src = v.streamUrl;
+        videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
         videoEl.play().catch(() => {});
         syncToggleButtons();

@@ -16,6 +16,7 @@ const defaultSettings = {
     openTopPx: 52,
     openLeftPx: '',
     topbarCollapsed: false,
+    scrollTitle: true,
 };
 
 const state = {
@@ -73,6 +74,7 @@ function getSettings() {
     if (s.openTopPx === undefined || s.openTopPx === null) s.openTopPx = 52;
     if (s.openLeftPx === undefined || s.openLeftPx === null) s.openLeftPx = '';
     if (typeof s.topbarCollapsed !== 'boolean') s.topbarCollapsed = false;
+    if (typeof s.scrollTitle !== 'boolean') s.scrollTitle = true;
     return s;
 }
 
@@ -256,7 +258,7 @@ function buildUI() {
                 <button id="bili-back-btn" class="bili-icon-btn">
                     <i class="fa-solid fa-arrow-left"></i>
                 </button>
-                <span style="font-weight:600;font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="bili-player-header-title">视频播放</span>
+                <div id="bili-player-header-title" class="bili-title-wrap" style="font-weight:600;font-size:13px;"><span class="bili-title-inner">视频播放</span></div>
                 <button id="bili-player-size-btn" class="bili-icon-btn">
                     <i class="fa-solid fa-expand"></i>
                 </button>
@@ -272,18 +274,18 @@ function buildUI() {
             </div>
 
             <div id="bili-video-box" class="bili-video-box">
-                <button id="bili-restore-topbar-btn" title="展开标题栏"><i class="fa-solid fa-chevron-down"></i></button>
                 <video id="bili-video-el" controls playsinline webkit-playsinline preload="auto"></video>
                 <div id="bili-audio-card">
                     <img id="bili-audio-cover" class="bili-audio-cover" alt="" />
                     <div class="bili-audio-main">
-                        <div id="bili-audio-title" class="bili-audio-title">仅音频播放中</div>
+                        <div id="bili-audio-title" class="bili-title-wrap bili-audio-title"><span class="bili-title-inner">仅音频播放中</span></div>
                         <div class="bili-audio-progress-row">
                             <input id="bili-audio-seek" type="range" min="0" max="100" value="0" step="0.1" />
                             <span id="bili-audio-time">0:00 / 0:00</span>
                         </div>
                     </div>
                     <button id="bili-audio-play-btn" class="bili-icon-btn"><i class="fa-solid fa-pause"></i></button>
+                    <button id="bili-audio-next-btn" class="bili-icon-btn" title="下一个"><i class="fa-solid fa-forward-step"></i></button>
                 </div>
                 <div id="bili-danmaku-layer"></div>
             </div>
@@ -322,8 +324,8 @@ function buildUI() {
         <div id="bili-resize-handle" class="bili-drag-handle">
             <div class="bili-drag-pill"></div>
         </div>
-        <div id="bili-corner-resize" title="拖动调整窗口宽高"></div>
-        <div id="bili-corner-move" title="拖动移动视窗"><i class="fa-solid fa-up-down-left-right"></i></div>
+        <div id="bili-corner-resize"></div>
+        <div id="bili-corner-move"></div>
 
         <div id="bili-login-modal"></div>
     `;
@@ -344,11 +346,38 @@ function setCommentsExpanded(expanded) {
 function setTopbarCollapsed(collapsed, persist = true) {
     state.topbarCollapsed = Boolean(collapsed);
     document.getElementById('bili-player-topbar')?.classList.toggle('bili-topbar-collapsed', state.topbarCollapsed);
-    document.getElementById('bili-restore-topbar-btn')?.classList.toggle('visible', state.topbarCollapsed);
+    document.getElementById('bili-resize-handle')?.classList.toggle('bili-resize-collapsed', state.topbarCollapsed);
     if (persist) {
         getSettings().topbarCollapsed = state.topbarCollapsed;
         saveSettingsDebounced();
     }
+}
+
+function setMarqueeTitle(el, text) {
+    if (!el) return;
+    let inner = el.querySelector('.bili-title-inner');
+    if (!inner) {
+        inner = document.createElement('span');
+        inner.className = 'bili-title-inner';
+        el.innerHTML = '';
+        el.appendChild(inner);
+    }
+    inner.textContent = text || '';
+    el.classList.remove('bili-marquee-on');
+    if (!getSettings().scrollTitle) return;
+    requestAnimationFrame(() => {
+        const diff = inner.scrollWidth - el.clientWidth;
+        if (diff > 6) {
+            el.style.setProperty('--bili-marquee-dist', `-${diff + 12}px`);
+            el.classList.add('bili-marquee-on');
+        }
+    });
+}
+
+function refreshTitleMarquee() {
+    const title = state.currentVideo?.title || '视频播放';
+    setMarqueeTitle(document.getElementById('bili-player-header-title'), title);
+    setMarqueeTitle(document.getElementById('bili-audio-title'), title);
 }
 
 function bindEvents() {
@@ -392,6 +421,7 @@ function bindEvents() {
         if (videoEl.paused) videoEl.play().catch(() => {});
         else videoEl.pause();
     });
+    document.getElementById('bili-audio-next-btn').addEventListener('click', () => playNextInQueue());
     audioSeek.addEventListener('input', () => {
         if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
             videoEl.currentTime = (Number(audioSeek.value) / 100) * videoEl.duration;
@@ -472,8 +502,6 @@ function bindEvents() {
         }
     });
 
-    document.getElementById('bili-restore-topbar-btn').addEventListener('click', () => setTopbarCollapsed(false));
-
     let pbStartX = 0;
     let pbStartY = 0;
     let pbTrack = false;
@@ -520,7 +548,11 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
-                setCommentsExpanded(true);
+                // Swipe up on video: collapse topbar & bottom resize handle together
+                setTopbarCollapsed(true);
+            } else if (state.topbarCollapsed) {
+                // Swipe down on video when topbar is collapsed: restore topbar & bottom resize handle
+                setTopbarCollapsed(false);
             } else {
                 // Swipe down on video: snap window bottom tightly to fit video without hiding it
                 const topbarH = document.getElementById('bili-player-topbar')?.offsetHeight || 40;
@@ -1419,9 +1451,8 @@ function renderFeed(hasMore) {
 }
 
 function updateAudioCard(v) {
-    const titleEl = document.getElementById('bili-audio-title');
+    setMarqueeTitle(document.getElementById('bili-audio-title'), v?.title || '仅音频播放中');
     const coverEl = document.getElementById('bili-audio-cover');
-    if (titleEl) titleEl.textContent = v?.title || '仅音频播放中';
     if (coverEl) {
         if (v?.pic) coverEl.src = proxyImg(v.pic);
         else coverEl.removeAttribute('src');
@@ -1540,7 +1571,7 @@ async function openVideo(bvid, cid = null, fromHistory = false) {
         state.comments = { oid: 0, page: 1, sort: state.comments.sort, total: 0, list: [], loading: false };
         document.getElementById('bili-comments-tab-btn').textContent = '评论';
 
-        document.getElementById('bili-player-header-title').textContent = v.title;
+        setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
         videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
@@ -1649,7 +1680,7 @@ async function openBangumi(seasonId, epId = 0) {
         state.comments = { oid: 0, page: 1, sort: state.comments.sort, total: 0, list: [], loading: false };
         document.getElementById('bili-comments-tab-btn').textContent = '评论';
 
-        document.getElementById('bili-player-header-title').textContent = v.title;
+        setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
         videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
@@ -1723,7 +1754,7 @@ async function openLive(roomId) {
             owner: { name: live.uname },
         };
 
-        document.getElementById('bili-player-header-title').textContent = `[直播] ${live.title}`;
+        setMarqueeTitle(document.getElementById('bili-player-header-title'), `[直播] ${live.title}`);
         videoEl.poster = proxyImg(live.cover);
 
         if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
@@ -2006,6 +2037,10 @@ function buildSettingsUI() {
                             <input id="bili-setting-keepalive" type="checkbox" ${settings.bgKeepAlive ? 'checked' : ''} />
                             <span>后台音频保活</span>
                         </label>
+                        <label class="checkbox_label" for="bili-setting-scroll-title" style="margin:0;">
+                            <input id="bili-setting-scroll-title" type="checkbox" ${settings.scrollTitle ? 'checked' : ''} />
+                            <span>标题滚动显示</span>
+                        </label>
                     </div>
                     <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
                         <div style="flex:1;min-width:110px;">
@@ -2063,6 +2098,12 @@ function buildSettingsUI() {
         saveSettingsDebounced();
         syncToggleButtons();
         if (!e.target.checked) stopKeepAliveAudio();
+    });
+
+    document.getElementById('bili-setting-scroll-title').addEventListener('change', (e) => {
+        getSettings().scrollTitle = e.target.checked;
+        saveSettingsDebounced();
+        refreshTitleMarquee();
     });
 
     document.getElementById('bili-setting-default-size').addEventListener('change', (e) => {

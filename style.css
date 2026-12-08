@@ -195,25 +195,12 @@
     position: absolute;
     left: 0;
     bottom: 0;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     cursor: nesw-resize;
     touch-action: none;
     z-index: 15;
-    align-items: flex-end;
-    justify-content: flex-start;
-    padding: 5px;
-    box-sizing: border-box;
-    opacity: 0.65;
-}
-
-#bili-corner-resize::after {
-    content: "";
-    width: 10px;
-    height: 10px;
-    border-left: 2px solid rgba(255, 255, 255, 0.78);
-    border-bottom: 2px solid rgba(255, 255, 255, 0.78);
-    border-bottom-left-radius: 2px;
+    opacity: 0;
 }
 
 #bili-corner-move {
@@ -221,35 +208,38 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     cursor: move;
     touch-action: none;
     z-index: 15;
-    align-items: flex-end;
-    justify-content: flex-end;
-    padding: 5px;
-    box-sizing: border-box;
-    opacity: 0.65;
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.85);
+    opacity: 0;
 }
 
 #bili-overlay.bili-half #bili-corner-resize,
 #bili-overlay.bili-half #bili-corner-move {
-    display: flex;
+    display: block;
 }
 
 .bili-drag-handle {
     display: none;
     position: relative;
     height: 10px;
+    max-height: 16px;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
     cursor: ns-resize;
     touch-action: none;
     background: rgba(255, 255, 255, 0.03);
+    overflow: hidden;
+    transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.bili-drag-handle.bili-resize-collapsed {
+    max-height: 0 !important;
+    opacity: 0;
+    pointer-events: none;
 }
 
 #bili-resize-handle::before {
@@ -563,27 +553,33 @@
     pointer-events: none;
 }
 
-#bili-restore-topbar-btn {
-    position: absolute;
-    top: 6px;
-    left: 6px;
-    z-index: 6;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    cursor: pointer;
-    padding: 0;
+.bili-title-wrap {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
 }
 
-#bili-restore-topbar-btn.visible {
-    display: inline-flex;
+.bili-title-inner {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+.bili-title-wrap:not(.bili-marquee-on) {
+    text-overflow: ellipsis;
+}
+
+@keyframes bili-title-marquee {
+    0%, 15% {
+        transform: translateX(0);
+    }
+    85%, 100% {
+        transform: translateX(var(--bili-marquee-dist, -40%));
+    }
+}
+
+.bili-title-wrap.bili-marquee-on .bili-title-inner {
+    animation: bili-title-marquee 8s linear infinite alternate;
 }
 
 #bili-overlay.bili-half .bili-header,

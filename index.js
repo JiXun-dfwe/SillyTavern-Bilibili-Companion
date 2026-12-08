@@ -38,6 +38,7 @@ const state = {
     shouldBePlaying: false,
     keepAliveCtx: null,
     currentVideo: null,
+    currentStreamHasVideo: true,
     playHistory: [],
     favFolders: [],
     favMediaId: 0,
@@ -350,11 +351,15 @@ function setCommentsExpanded(expanded) {
 function setTopbarCollapsed(collapsed, persist = true) {
     state.topbarCollapsed = Boolean(collapsed);
     document.getElementById('bili-player-topbar')?.classList.toggle('bili-topbar-collapsed', state.topbarCollapsed);
-    document.getElementById('bili-resize-handle')?.classList.toggle('bili-resize-collapsed', state.topbarCollapsed);
     if (persist) {
         getSettings().topbarCollapsed = state.topbarCollapsed;
         saveSettingsDebounced();
     }
+}
+
+function setBottomCompact(compact) {
+    state.bottomCompact = Boolean(compact);
+    document.getElementById('bili-resize-handle')?.classList.toggle('bili-resize-collapsed', state.bottomCompact);
 }
 
 function setMarqueeTitle(el, text) {
@@ -564,12 +569,12 @@ function bindEvents() {
                     const tightH = boxH + 4;
                     if (state.viewSize !== 'half') applySizeMode('half');
                     overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
-                    state.bottomCompact = true;
+                    setBottomCompact(true);
                 }
             } else {
                 if (state.bottomCompact) {
-                    // 1st swipe down when bottom is compact: restore bottom border
-                    state.bottomCompact = false;
+                    // 1st swipe down when bottom is compact: restore bottom border & drag handle
+                    setBottomCompact(false);
                     if (state.prevHalfHeight) {
                         overlay.style.setProperty('--bili-half-height', state.prevHalfHeight);
                     } else {
@@ -678,12 +683,13 @@ function bindEvents() {
         s.audioOnly = !s.audioOnly;
         saveSettingsDebounced();
         syncToggleButtons();
-        // Switch between true DASH audio-only stream (&audio=1) and full MP4 for non-live videos
-        if (state.currentVideo && !state.currentVideo.isLive && state.currentVideo.streamUrl) {
+        // If full video stream is already loaded, keep it without re-fetching when toggling back and forth.
+        // Only fetch full video stream if we initially started in pure audio-only mode (&audio=1) and user turns audioOnly off.
+        if (!s.audioOnly && !state.currentStreamHasVideo && state.currentVideo && !state.currentVideo.isLive && state.currentVideo.streamUrl) {
             const curTime = videoEl.currentTime || 0;
             const wasPlaying = !videoEl.paused;
-            const nextSrc = s.audioOnly ? `${state.currentVideo.streamUrl}&audio=1` : state.currentVideo.streamUrl;
-            videoEl.src = nextSrc;
+            state.currentStreamHasVideo = true;
+            videoEl.src = state.currentVideo.streamUrl;
             videoEl.load();
             videoEl.addEventListener('loadedmetadata', () => {
                 if (curTime > 0) videoEl.currentTime = curTime;
@@ -1601,7 +1607,9 @@ async function openVideo(bvid, cid = null, fromHistory = false) {
 
         setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
-        videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
+        const startAudioOnly = getSettings().audioOnly;
+        state.currentStreamHasVideo = !startAudioOnly;
+        videoEl.src = startAudioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
         videoEl.play().catch(() => {});
         syncToggleButtons();
@@ -1710,7 +1718,9 @@ async function openBangumi(seasonId, epId = 0) {
 
         setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
-        videoEl.src = getSettings().audioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
+        const startAudioOnly = getSettings().audioOnly;
+        state.currentStreamHasVideo = !startAudioOnly;
+        videoEl.src = startAudioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
         videoEl.play().catch(() => {});
         syncToggleButtons();

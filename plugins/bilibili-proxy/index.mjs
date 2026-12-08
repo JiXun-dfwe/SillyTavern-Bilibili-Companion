@@ -1218,13 +1218,15 @@ export async function init(router) {
             const items = (json?.data?.list || [])
                 .filter((it) => it.history?.bvid)
                 .map((it) => ({
+                    itemType: 'history',
                     bvid: it.history.bvid,
                     aid: it.history.oid || 0,
                     title: it.title,
                     pic: (it.cover || '').replace(/^http:/, 'https:'),
                     author: it.author_name || '',
                     duration: formatDuration(it.duration),
-                    play: it.progress > 0 ? `看到 ${formatDuration(it.progress)}` : '历史',
+                    play: it.stat?.view || 0,
+                    progressText: it.progress > 0 ? `看到 ${formatDuration(it.progress)}` : '已看',
                 }));
             res.json({
                 ok: true,

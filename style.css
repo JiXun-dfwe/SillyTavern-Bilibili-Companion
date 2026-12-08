@@ -111,6 +111,23 @@
     display: block;
 }
 
+@keyframes bili-disc-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.bili-mini-cover.bili-spinning {
+    animation: bili-disc-spin 10s linear infinite;
+}
+
+.bili-mini-cover.bili-spinning.bili-spin-paused {
+    animation-play-state: paused;
+}
+
 .bili-mini-info {
     flex: 1;
     min-width: 0;
@@ -582,7 +599,7 @@
 }
 
 .bili-title-wrap.bili-marquee-on .bili-title-inner {
-    animation: bili-title-marquee 7s linear infinite;
+    animation: bili-title-marquee 14s linear infinite;
 }
 
 #bili-overlay.bili-half .bili-header,

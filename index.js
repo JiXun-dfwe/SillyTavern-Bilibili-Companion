@@ -197,7 +197,7 @@ function buildUI() {
         <div id="bili-mini-drag" class="bili-mini-drag">
             <img id="bili-mini-cover" class="bili-mini-cover" alt="" title="点击收起/展开圆形悬浮球" />
             <div id="bili-mini-info" class="bili-mini-info" title="点击展开面板">
-                <div id="bili-mini-title" class="bili-mini-title">Bilibili 后台播放中</div>
+                <div id="bili-mini-title" class="bili-title-wrap bili-mini-title"><span class="bili-title-inner">Bilibili 后台播放中</span></div>
                 <div id="bili-mini-sub" class="bili-mini-sub"></div>
             </div>
         </div>
@@ -278,7 +278,7 @@ function buildUI() {
                 <div id="bili-audio-card">
                     <img id="bili-audio-cover" class="bili-audio-cover" alt="" />
                     <div class="bili-audio-main">
-                        <div id="bili-audio-title" class="bili-title-wrap bili-audio-title"><span class="bili-title-inner">仅音频播放中</span></div>
+                        <div id="bili-audio-title" class="bili-audio-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">仅音频播放中</div>
                         <div class="bili-audio-progress-row">
                             <input id="bili-audio-seek" type="range" min="0" max="100" value="0" step="0.1" />
                             <span id="bili-audio-time">0:00 / 0:00</span>
@@ -377,7 +377,9 @@ function setMarqueeTitle(el, text) {
 function refreshTitleMarquee() {
     const title = state.currentVideo?.title || '视频播放';
     setMarqueeTitle(document.getElementById('bili-player-header-title'), title);
-    setMarqueeTitle(document.getElementById('bili-audio-title'), title);
+    if (state.viewSize === 'mini') {
+        setMarqueeTitle(document.getElementById('bili-mini-title'), title);
+    }
 }
 
 function bindEvents() {
@@ -1091,10 +1093,16 @@ function startLiveDanmaku(roomId) {
 function updateMiniPlayIcon() {
     const videoEl = document.getElementById('bili-video-el');
     const btn = document.getElementById('bili-mini-play');
+    const cover = document.getElementById('bili-mini-cover');
     if (!videoEl || !btn) return;
+    const isPlaying = !videoEl.paused && Boolean(state.currentVideo);
     btn.innerHTML = videoEl.paused
         ? '<i class="fa-solid fa-play"></i>'
         : '<i class="fa-solid fa-pause"></i>';
+    if (cover) {
+        cover.classList.toggle('bili-spinning', Boolean(state.currentVideo));
+        cover.classList.toggle('bili-spin-paused', !isPlaying);
+    }
 }
 
 function applySizeMode(mode) {
@@ -1142,11 +1150,11 @@ function updateMiniBarInfo() {
     const coverEl = document.getElementById('bili-mini-cover');
 
     if (v) {
-        titleEl.textContent = v.title;
+        setMarqueeTitle(titleEl, v.title);
         subEl.textContent = `UP: ${v.owner?.name || ''}`;
         coverEl.src = proxyImg(v.pic);
     } else {
-        titleEl.textContent = 'Bilibili';
+        setMarqueeTitle(titleEl, 'Bilibili');
         subEl.textContent = '点击展开';
         coverEl.removeAttribute('src');
     }
@@ -1404,7 +1412,9 @@ function renderFeed(hasMore) {
             ? `🔴 ${formatCount(item.play)}`
             : isBangumi
                 ? escapeHtml(item.play || '番剧')
-                : `▶ ${formatCount(item.play)}`;
+                : item.itemType === 'history' && !(Number(item.play) > 0)
+                    ? escapeHtml(item.progressText || '历史')
+                    : `▶ ${formatCount(item.play)}`;
 
         return `
             <div class="bili-card" ${dataAttr}>
@@ -1452,8 +1462,9 @@ function renderFeed(hasMore) {
 }
 
 function updateAudioCard(v) {
-    setMarqueeTitle(document.getElementById('bili-audio-title'), v?.title || '仅音频播放中');
+    const titleEl = document.getElementById('bili-audio-title');
     const coverEl = document.getElementById('bili-audio-cover');
+    if (titleEl) titleEl.textContent = v?.title || '仅音频播放中';
     if (coverEl) {
         if (v?.pic) coverEl.src = proxyImg(v.pic);
         else coverEl.removeAttribute('src');

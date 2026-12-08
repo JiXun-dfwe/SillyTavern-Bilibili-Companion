@@ -199,12 +199,8 @@ function buildUI() {
     const overlay = document.createElement('div');
     overlay.id = 'bili-overlay';
     overlay.innerHTML = `
-        <div id="bili-top-drag-handle" class="bili-drag-handle">
-            <div class="bili-drag-pill"></div>
-        </div>
-
         <div id="bili-feed-view" style="display:flex;flex-direction:column;flex:1;min-height:0;">
-            <div class="bili-header">
+            <div id="bili-feed-header" class="bili-header">
                 <span class="bili-brand">B站</span>
                 <div class="bili-search-wrap">
                     <input id="bili-search-input" type="search" placeholder="搜索视频 / BV号..." enterkeyhint="search" />
@@ -241,7 +237,7 @@ function buildUI() {
         </div>
 
         <div id="bili-player-view" class="bili-player-view">
-            <div class="bili-player-topbar">
+            <div id="bili-player-topbar" class="bili-player-topbar">
                 <button id="bili-back-btn" class="bili-icon-btn">
                     <i class="fa-solid fa-arrow-left"></i>
                 </button>
@@ -262,6 +258,17 @@ function buildUI() {
 
             <div id="bili-video-box" class="bili-video-box">
                 <video id="bili-video-el" controls playsinline webkit-playsinline preload="auto"></video>
+                <div id="bili-audio-card">
+                    <img id="bili-audio-cover" class="bili-audio-cover" alt="" />
+                    <div class="bili-audio-main">
+                        <div id="bili-audio-title" class="bili-audio-title">仅音频播放中</div>
+                        <div class="bili-audio-progress-row">
+                            <input id="bili-audio-seek" type="range" min="0" max="100" value="0" step="0.1" />
+                            <span id="bili-audio-time">0:00 / 0:00</span>
+                        </div>
+                    </div>
+                    <button id="bili-audio-play-btn" class="bili-icon-btn"><i class="fa-solid fa-pause"></i></button>
+                </div>
                 <div id="bili-danmaku-layer"></div>
             </div>
 
@@ -364,11 +371,30 @@ function bindEvents() {
         else videoEl.pause();
     });
 
-    // Video state sync, danmaku, background keep-alive & comments auto-expand behavior
+    // Video state sync, audio card progress, danmaku, background keep-alive & comments auto-expand behavior
+    const audioSeek = document.getElementById('bili-audio-seek');
+    const audioTime = document.getElementById('bili-audio-time');
+    const audioPlayBtn = document.getElementById('bili-audio-play-btn');
+    const fmtClock = (sec) => {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        const m = Math.floor(s / 60);
+        return `${m}:${String(s % 60).padStart(2, '0')}`;
+    };
+    audioPlayBtn.addEventListener('click', () => {
+        if (videoEl.paused) videoEl.play().catch(() => {});
+        else videoEl.pause();
+    });
+    audioSeek.addEventListener('input', () => {
+        if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+            videoEl.currentTime = (Number(audioSeek.value) / 100) * videoEl.duration;
+        }
+    });
+
     videoEl.addEventListener('play', () => {
         state.shouldBePlaying = true;
         ensureKeepAliveAudio();
         updateMiniPlayIcon();
+        audioPlayBtn.innerHTML = '<i class="fa-solid fa-pause"></i>';
         if ('mediaSession' in navigator) {
             try { navigator.mediaSession.playbackState = 'playing'; } catch { /* ignore */ }
         }
@@ -386,6 +412,7 @@ function bindEvents() {
             }, 120);
         }
         updateMiniPlayIcon();
+        audioPlayBtn.innerHTML = '<i class="fa-solid fa-play"></i>';
         if ('mediaSession' in navigator) {
             try { navigator.mediaSession.playbackState = videoEl.paused ? 'paused' : 'playing'; } catch { /* ignore */ }
         }
@@ -405,8 +432,15 @@ function bindEvents() {
         state.danmaku.cursor = idx;
     });
     videoEl.addEventListener('timeupdate', () => {
-        if (!getSettings().showDanmaku || getSettings().audioOnly || state.currentVideo?.isLive) return;
         const t = videoEl.currentTime || 0;
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+        if (dur > 0) {
+            audioSeek.value = String((t / dur) * 100);
+            audioTime.textContent = `${fmtClock(t)} / ${fmtClock(dur)}`;
+        } else {
+            audioTime.textContent = `${fmtClock(t)} / 直播`;
+        }
+        if (!getSettings().showDanmaku || getSettings().audioOnly || state.currentVideo?.isLive) return;
         const list = state.danmaku.list;
         let spawned = 0;
         while (state.danmaku.cursor < list.length && list[state.danmaku.cursor].time <= t) {
@@ -488,19 +522,31 @@ function bindEvents() {
     });
 
     document.getElementById('bili-pip-btn').addEventListener('click', async () => {
+        if (videoEl.readyState < 1) {
+            if (typeof toastr !== 'undefined') toastr.info('请先开始播放视频后再开启画中画');
+            return;
+        }
         try {
             if (document.pictureInPictureElement) {
                 await document.exitPictureInPicture();
-            } else if (typeof videoEl.requestPictureInPicture === 'function') {
+                return;
+            }
+            if (document.pictureInPictureEnabled && !videoEl.disablePictureInPicture && typeof videoEl.requestPictureInPicture === 'function') {
                 await videoEl.requestPictureInPicture();
-            } else if (typeof videoEl.webkitSetPresentationMode === 'function') {
+                return;
+            }
+            if (typeof videoEl.webkitSupportsPresentationMode === 'function' && videoEl.webkitSupportsPresentationMode('picture-in-picture')) {
                 const mode = videoEl.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
                 videoEl.webkitSetPresentationMode(mode);
-            } else if (typeof toastr !== 'undefined') {
-                toastr.info('当前浏览器不支持系统画中画，已自动启用后台音频保活');
+                return;
             }
-        } catch (err) {
-            if (typeof toastr !== 'undefined') toastr.warning(`画中画启动失败：${err.message}`);
+        } catch {
+            // Fall through to built-in floating mini-bar fallback
+        }
+        // Fallback when mobile WebView/browser doesn't allow system PiP
+        minimizeToMiniBar();
+        if (typeof toastr !== 'undefined') {
+            toastr.info('当前浏览器不支持系统画中画，已切换为悬浮小窗（已开启保活）');
         }
     });
 
@@ -538,40 +584,44 @@ function bindEvents() {
         btn.addEventListener('click', () => switchPlayerSubtab(btn.dataset.subtab));
     });
 
-    // Top drag handle: on mobile moves Y, on desktop moves both X & Y like a floating phone
-    const topHandle = document.getElementById('bili-top-drag-handle');
-    let dragTopActive = false;
-    let startX = 0;
-    let startY = 0;
-    let startTop = 0;
-    let startLeft = 0;
-    topHandle.addEventListener('pointerdown', (e) => {
-        dragTopActive = true;
-        const rect = overlay.getBoundingClientRect();
-        startX = e.clientX;
-        startY = e.clientY;
-        startTop = rect.top;
-        startLeft = rect.left;
-        topHandle.setPointerCapture(e.pointerId);
-    });
-    topHandle.addEventListener('pointermove', (e) => {
-        if (!dragTopActive) return;
-        const maxTop = Math.max(40, window.innerHeight - overlay.offsetHeight - 8);
-        const nextTop = Math.min(maxTop, Math.max(0, startTop + (e.clientY - startY)));
-        state.halfTopPx = nextTop;
-        overlay.style.setProperty('--bili-half-top', `${Math.round(nextTop)}px`);
+    // Drag either the feed header or player title bar to move the half-screen/floating window
+    [document.getElementById('bili-feed-header'), document.getElementById('bili-player-topbar')].forEach((bar) => {
+        if (!bar) return;
+        let dragWinActive = false;
+        let startX = 0;
+        let startY = 0;
+        let startTop = 0;
+        let startLeft = 0;
+        bar.addEventListener('pointerdown', (e) => {
+            if (state.viewSize !== 'half') return;
+            if (e.target.closest('button, a, input')) return;
+            dragWinActive = true;
+            const rect = overlay.getBoundingClientRect();
+            startX = e.clientX;
+            startY = e.clientY;
+            startTop = rect.top;
+            startLeft = rect.left;
+            bar.setPointerCapture(e.pointerId);
+        });
+        bar.addEventListener('pointermove', (e) => {
+            if (!dragWinActive) return;
+            const maxTop = Math.max(40, window.innerHeight - overlay.offsetHeight - 8);
+            const nextTop = Math.min(maxTop, Math.max(0, startTop + (e.clientY - startY)));
+            state.halfTopPx = nextTop;
+            overlay.style.setProperty('--bili-half-top', `${Math.round(nextTop)}px`);
 
-        const maxLeft = Math.max(0, window.innerWidth - overlay.offsetWidth);
-        if (maxLeft > 4) {
-            const nextLeft = Math.min(maxLeft, Math.max(0, startLeft + (e.clientX - startX)));
-            state.halfLeftPx = nextLeft;
-            overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
-            overlay.style.setProperty('--bili-half-right', 'auto');
-        }
+            const maxLeft = Math.max(0, window.innerWidth - overlay.offsetWidth);
+            if (maxLeft > 4) {
+                const nextLeft = Math.min(maxLeft, Math.max(0, startLeft + (e.clientX - startX)));
+                state.halfLeftPx = nextLeft;
+                overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
+                overlay.style.setProperty('--bili-half-right', 'auto');
+            }
+        });
+        const endWinDrag = () => { dragWinActive = false; };
+        bar.addEventListener('pointerup', endWinDrag);
+        bar.addEventListener('pointercancel', endWinDrag);
     });
-    const endTopDrag = () => { dragTopActive = false; };
-    topHandle.addEventListener('pointerup', endTopDrag);
-    topHandle.addEventListener('pointercancel', endTopDrag);
 
     // Bottom drag handle: resize height (can pull much higher up, min 140px)
     const bottomHandle = document.getElementById('bili-resize-handle');
@@ -1099,7 +1149,18 @@ function renderFeed(hasMore) {
     });
 }
 
+function updateAudioCard(v) {
+    const titleEl = document.getElementById('bili-audio-title');
+    const coverEl = document.getElementById('bili-audio-cover');
+    if (titleEl) titleEl.textContent = v?.title || '仅音频播放中';
+    if (coverEl) {
+        if (v?.pic) coverEl.src = proxyImg(v.pic);
+        else coverEl.removeAttribute('src');
+    }
+}
+
 function updateMediaSession(v) {
+    updateAudioCard(v);
     if (!('mediaSession' in navigator)) return;
     try {
         navigator.mediaSession.metadata = new MediaMetadata({

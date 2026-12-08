@@ -17,6 +17,7 @@ const defaultSettings = {
     openLeftPx: '',
     topbarCollapsed: false,
     scrollTitle: true,
+    spinDisc: true,
 };
 
 const state = {
@@ -75,6 +76,7 @@ function getSettings() {
     if (s.openLeftPx === undefined || s.openLeftPx === null) s.openLeftPx = '';
     if (typeof s.topbarCollapsed !== 'boolean') s.topbarCollapsed = false;
     if (typeof s.scrollTitle !== 'boolean') s.scrollTitle = true;
+    if (typeof s.spinDisc !== 'boolean') s.spinDisc = true;
     return s;
 }
 
@@ -550,19 +552,17 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
-                if (!state.topbarCollapsed) {
-                    // First swipe up: collapse topbar & bottom resize handle visuals
-                    setTopbarCollapsed(true);
-                } else {
-                    // Second swipe up: snap window bottom edge tightly to video bottom
-                    const boxH = videoBox.offsetHeight || 200;
-                    const tightH = boxH + 4;
-                    if (state.viewSize !== 'half') applySizeMode('half');
-                    overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
-                }
+                // First swipe up: collapse topbar & bottom handle; second swipe up: reverse & restore them
+                setTopbarCollapsed(!state.topbarCollapsed);
             } else if (state.topbarCollapsed) {
-                // Swipe down on video when topbar is collapsed: restore topbar
                 setTopbarCollapsed(false);
+            } else {
+                const topbarH = document.getElementById('bili-player-topbar')?.offsetHeight || 40;
+                const boxH = videoBox.offsetHeight || 200;
+                const handleH = document.getElementById('bili-resize-handle')?.offsetHeight || 10;
+                const tightH = topbarH + boxH + handleH + 4;
+                if (state.viewSize !== 'half') applySizeMode('half');
+                overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
             }
         } else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.35) {
             vTracking = false;
@@ -1100,7 +1100,7 @@ function updateMiniPlayIcon() {
         ? '<i class="fa-solid fa-play"></i>'
         : '<i class="fa-solid fa-pause"></i>';
     if (cover) {
-        cover.classList.toggle('bili-spinning', Boolean(state.currentVideo));
+        cover.classList.toggle('bili-spinning', getSettings().spinDisc && Boolean(state.currentVideo));
         cover.classList.toggle('bili-spin-paused', !isPlaying);
     }
 }
@@ -2040,7 +2040,7 @@ function buildSettingsUI() {
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content">
-                    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+                    <div style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;">
                         <label class="checkbox_label" for="bili-setting-fab" style="margin:0;">
                             <input id="bili-setting-fab" type="checkbox" ${settings.showFab ? 'checked' : ''} />
                             <span>桌面悬浮“B站”按钮</span>
@@ -2053,35 +2053,39 @@ function buildSettingsUI() {
                             <input id="bili-setting-scroll-title" type="checkbox" ${settings.scrollTitle ? 'checked' : ''} />
                             <span>标题滚动显示</span>
                         </label>
+                        <label class="checkbox_label" for="bili-setting-spin-disc" style="margin:0;">
+                            <input id="bili-setting-spin-disc" type="checkbox" ${settings.spinDisc ? 'checked' : ''} />
+                            <span>悬浮窗圆盘旋转</span>
+                        </label>
                     </div>
-                    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-                        <div style="flex:1;min-width:110px;">
-                            <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;">默认大小：</label>
-                            <select id="bili-setting-default-size" class="text_pole">
+                    <div style="margin-top:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                        <div>
+                            <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;display:block;margin-bottom:3px;">默认打开模式</label>
+                            <select id="bili-setting-default-size" class="text_pole" style="width:100%;box-sizing:border-box;">
                                 <option value="half" ${settings.defaultSize === 'half' ? 'selected' : ''}>小窗模式</option>
                                 <option value="full" ${settings.defaultSize === 'full' ? 'selected' : ''}>全屏模式</option>
                             </select>
                         </div>
-                        <div style="flex:1;min-width:95px;">
-                            <label for="bili-setting-open-top" style="font-size:12px;opacity:0.85;">距顶部 (px)：</label>
-                            <input id="bili-setting-open-top" class="text_pole" type="number" min="0" max="2000" value="${escapeHtml(settings.openTopPx)}" />
+                        <div>
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+                                <label for="bili-setting-sleep" style="font-size:12px;opacity:0.85;">定时关闭</label>
+                                <span id="bili-setting-sleep-status" style="font-size:11px;color:#fb7299;"></span>
+                            </div>
+                            <select id="bili-setting-sleep" class="text_pole" style="width:100%;box-sizing:border-box;">
+                                <option value="0">关闭</option>
+                                <option value="15">15 分钟后暂停</option>
+                                <option value="30">30 分钟后暂停</option>
+                                <option value="60">60 分钟后暂停</option>
+                            </select>
                         </div>
-                        <div style="flex:1;min-width:95px;">
-                            <label for="bili-setting-open-left" style="font-size:12px;opacity:0.85;">距左侧 (px，空=靠右)：</label>
-                            <input id="bili-setting-open-left" class="text_pole" type="number" min="0" max="3000" placeholder="自动" value="${escapeHtml(settings.openLeftPx)}" />
+                        <div>
+                            <label for="bili-setting-open-top" style="font-size:12px;opacity:0.85;display:block;margin-bottom:3px;">打开距顶部 (px)</label>
+                            <input id="bili-setting-open-top" class="text_pole" style="width:100%;box-sizing:border-box;" type="number" min="0" max="2000" value="${escapeHtml(settings.openTopPx)}" />
                         </div>
-                    </div>
-                    <div style="margin-top:8px;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;">
-                            <label for="bili-setting-sleep" style="font-size:12px;opacity:0.85;">定时关闭播放：</label>
-                            <span id="bili-setting-sleep-status" style="font-size:11px;color:#fb7299;"></span>
+                        <div>
+                            <label for="bili-setting-open-left" style="font-size:12px;opacity:0.85;display:block;margin-bottom:3px;">打开距左侧 (px，空=靠右)</label>
+                            <input id="bili-setting-open-left" class="text_pole" style="width:100%;box-sizing:border-box;" type="number" min="0" max="3000" placeholder="自动" value="${escapeHtml(settings.openLeftPx)}" />
                         </div>
-                        <select id="bili-setting-sleep" class="text_pole">
-                            <option value="0">关闭</option>
-                            <option value="15">15 分钟后暂停</option>
-                            <option value="30">30 分钟后暂停</option>
-                            <option value="60">60 分钟后暂停</option>
-                        </select>
                     </div>
                     <div style="margin-top:8px;">
                         <label for="bili-setting-sessdata" style="font-size:12px;opacity:0.85;">
@@ -2116,6 +2120,12 @@ function buildSettingsUI() {
         getSettings().scrollTitle = e.target.checked;
         saveSettingsDebounced();
         refreshTitleMarquee();
+    });
+
+    document.getElementById('bili-setting-spin-disc').addEventListener('change', (e) => {
+        getSettings().spinDisc = e.target.checked;
+        saveSettingsDebounced();
+        updateMiniPlayIcon();
     });
 
     document.getElementById('bili-setting-default-size').addEventListener('change', (e) => {

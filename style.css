@@ -195,8 +195,8 @@
     position: absolute;
     left: 0;
     bottom: 0;
-    width: 28px;
-    height: 28px;
+    width: 38px;
+    height: 38px;
     cursor: nesw-resize;
     touch-action: none;
     z-index: 15;
@@ -208,8 +208,8 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 28px;
-    height: 28px;
+    width: 38px;
+    height: 38px;
     cursor: move;
     touch-action: none;
     z-index: 15;
@@ -248,7 +248,7 @@
 #bili-resize-handle::before {
     content: "";
     position: absolute;
-    inset: -14px 32px -8px 32px;
+    inset: -14px 40px -8px 40px;
 }
 
 #bili-overlay.bili-half .bili-drag-handle {
@@ -574,10 +574,10 @@
 
 @keyframes bili-title-marquee {
     0%, 12% {
-        transform: translateX(var(--bili-marquee-dist, -40%));
+        transform: translateX(0);
     }
     88%, 100% {
-        transform: translateX(0);
+        transform: translateX(var(--bili-marquee-dist, -40%));
     }
 }
 

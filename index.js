@@ -13,6 +13,7 @@ const defaultSettings = {
     showDanmaku: true,
     bgKeepAlive: true,
     defaultSize: 'half',
+    openPos: 'top', // 'top' | 'middle' | 'bottom'
 };
 
 const state = {
@@ -25,6 +26,7 @@ const state = {
     viewSize: 'half', // 'half' | 'full' | 'mini'
     miniOrb: false,
     commentsExpanded: false,
+    topbarCollapsed: false,
     halfTopPx: 52,
     halfLeftPx: null,
     shouldBePlaying: false,
@@ -66,6 +68,7 @@ function getSettings() {
     if (typeof s.showDanmaku !== 'boolean') s.showDanmaku = true;
     if (typeof s.bgKeepAlive !== 'boolean') s.bgKeepAlive = true;
     if (!s.defaultSize) s.defaultSize = 'half';
+    if (!s.openPos) s.openPos = 'top';
     return s;
 }
 
@@ -265,6 +268,7 @@ function buildUI() {
             </div>
 
             <div id="bili-video-box" class="bili-video-box">
+                <button id="bili-restore-topbar-btn" title="展开标题栏"><i class="fa-solid fa-chevron-down"></i></button>
                 <video id="bili-video-el" controls playsinline webkit-playsinline preload="auto"></video>
                 <div id="bili-audio-card">
                     <img id="bili-audio-cover" class="bili-audio-cover" alt="" />
@@ -329,6 +333,12 @@ function setCommentsExpanded(expanded) {
     state.commentsExpanded = Boolean(expanded);
     const box = document.getElementById('bili-video-box');
     if (box) box.classList.toggle('bili-video-collapsed', state.commentsExpanded);
+}
+
+function setTopbarCollapsed(collapsed) {
+    state.topbarCollapsed = Boolean(collapsed);
+    document.getElementById('bili-player-topbar')?.classList.toggle('bili-topbar-collapsed', state.topbarCollapsed);
+    document.getElementById('bili-restore-topbar-btn')?.classList.toggle('visible', state.topbarCollapsed);
 }
 
 function bindEvents() {
@@ -452,11 +462,12 @@ function bindEvents() {
         }
     });
 
+    document.getElementById('bili-restore-topbar-btn').addEventListener('click', () => setTopbarCollapsed(false));
+
     let pbStartX = 0;
     let pbStartY = 0;
     let pbTrack = false;
     playerBody.addEventListener('pointerdown', (e) => {
-        if (!state.commentsExpanded || playerBody.scrollTop > 2) return;
         pbTrack = true;
         pbStartX = e.clientX;
         pbStartY = e.clientY;
@@ -465,7 +476,12 @@ function bindEvents() {
         if (!pbTrack) return;
         const dx = e.clientX - pbStartX;
         const dy = e.clientY - pbStartY;
-        if (dy > 26 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            pbTrack = false;
+            backToFeed();
+            return;
+        }
+        if (state.commentsExpanded && playerBody.scrollTop <= 2 && dy > 26 && Math.abs(dy) > Math.abs(dx) * 1.2) {
             pbTrack = false;
             setCommentsExpanded(false);
         }
@@ -531,6 +547,12 @@ function bindEvents() {
             if (!tracking) return;
             const dx = e.clientX - sx;
             const dy = e.clientY - sy;
+            if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                tracking = false;
+                swiped = true;
+                backToFeed();
+                return;
+            }
             if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.2) {
                 tracking = false;
                 swiped = true;
@@ -644,16 +666,16 @@ function bindEvents() {
         btn.addEventListener('click', () => switchPlayerSubtab(btn.dataset.subtab));
     });
 
-    // Drag either the feed header or player title bar to move the half-screen/floating window
+    // Drag feed header or player title bar to move window; swipe up on player title bar collapses it
     [document.getElementById('bili-feed-header'), document.getElementById('bili-player-topbar')].forEach((bar) => {
         if (!bar) return;
+        const isPlayerBar = bar.id === 'bili-player-topbar';
         let dragWinActive = false;
         let startX = 0;
         let startY = 0;
         let startTop = 0;
         let startLeft = 0;
         bar.addEventListener('pointerdown', (e) => {
-            if (state.viewSize !== 'half') return;
             if (e.target.closest('button, a, input')) return;
             dragWinActive = true;
             const rect = overlay.getBoundingClientRect();
@@ -665,20 +687,37 @@ function bindEvents() {
         });
         bar.addEventListener('pointermove', (e) => {
             if (!dragWinActive) return;
+            const dx = e.clientX - startX;
+            const dy = e.clientY - startY;
+            // Quick upward swipe on player title bar when in full mode (or >28px) collapses title bar
+            if (isPlayerBar && state.viewSize === 'full' && dy < -24 && Math.abs(dy) > Math.abs(dx) * 1.3) {
+                dragWinActive = false;
+                setTopbarCollapsed(true);
+                return;
+            }
+            if (state.viewSize !== 'half') return;
             const maxTop = Math.max(40, window.innerHeight - overlay.offsetHeight - 8);
-            const nextTop = Math.min(maxTop, Math.max(0, startTop + (e.clientY - startY)));
+            const nextTop = Math.min(maxTop, Math.max(0, startTop + dy));
             state.halfTopPx = nextTop;
             overlay.style.setProperty('--bili-half-top', `${Math.round(nextTop)}px`);
 
             const maxLeft = Math.max(0, window.innerWidth - overlay.offsetWidth);
             if (maxLeft > 4) {
-                const nextLeft = Math.min(maxLeft, Math.max(0, startLeft + (e.clientX - startX)));
+                const nextLeft = Math.min(maxLeft, Math.max(0, startLeft + dx));
                 state.halfLeftPx = nextLeft;
                 overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
                 overlay.style.setProperty('--bili-half-right', 'auto');
             }
         });
-        const endWinDrag = () => { dragWinActive = false; };
+        const endWinDrag = (e) => {
+            if (isPlayerBar && dragWinActive && state.viewSize === 'half') {
+                const dy = e.clientY - startY;
+                if (dy < -24 && startTop <= 8) {
+                    setTopbarCollapsed(true);
+                }
+            }
+            dragWinActive = false;
+        };
         bar.addEventListener('pointerup', endWinDrag);
         bar.addEventListener('pointercancel', endWinDrag);
     });
@@ -1080,6 +1119,7 @@ function stopAndClose() {
     }
     state.currentVideo = null;
     setCommentsExpanded(false);
+    setTopbarCollapsed(false);
     closeLoginModal();
     document.getElementById('bili-player-view').classList.remove('active');
     document.getElementById('bili-feed-view').style.display = 'flex';
@@ -1100,6 +1140,7 @@ function backToFeed() {
         videoEl.load();
     }
     setCommentsExpanded(false);
+    setTopbarCollapsed(false);
     document.getElementById('bili-player-view').classList.remove('active');
     document.getElementById('bili-feed-view').style.display = 'flex';
 }
@@ -1121,6 +1162,19 @@ function triggerSearch() {
 
 async function openDrawer(preferredSize = 'half') {
     applySizeMode(preferredSize === 'full' ? 'full' : 'half');
+    if (state.viewSize === 'half') {
+        const overlay = document.getElementById('bili-overlay');
+        const h = overlay.offsetHeight || Math.round(window.innerHeight * 0.48);
+        const pos = getSettings().openPos || 'top';
+        if (pos === 'middle') {
+            state.halfTopPx = Math.max(40, Math.round((window.innerHeight - h) / 2));
+        } else if (pos === 'bottom') {
+            state.halfTopPx = Math.max(40, window.innerHeight - h - 64);
+        } else {
+            state.halfTopPx = 52;
+        }
+        overlay.style.setProperty('--bili-half-top', `${state.halfTopPx}px`);
+    }
 
     if (state.pluginAvailable === null) {
         state.pluginAvailable = await checkPluginHealth();
@@ -1729,7 +1783,7 @@ function renderComments(hasMore) {
                         <div class="bili-comment-text">${escapeHtml(r.message)}</div>
                         <div class="bili-comment-meta">
                             <button class="bili-like-btn" data-like-count="${Number(r.like) || 0}" title="点赞">
-                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.864.046C7.908-.193 7.02.53 6.956 1.466c-.072 1.051-.23 2.016-.428 2.59-.125.36-.479 1.013-1.04 1.639-.557.623-1.282 1.178-2.131 1.41C2.685 7.288 2 7.87 2 8.72v4.001c0 .845.682 1.464 1.448 1.545 1.07.114 1.564.415 2.068.723l.048.03c.272.165.578.348.97.484.397.136.861.217 1.466.217h3.5c.937 0 1.599-.477 1.934-1.064a1.86 1.86 0 0 0 .254-.912c0-.152-.023-.312-.077-.464.201-.263.38-.578.488-.901.11-.33.172-.762.004-1.149.069-.13.12-.269.159-.403.077-.27.113-.568.113-.857 0-.288-.036-.585-.113-.856a2.144 2.144 0 0 0-.138-.362 1.9 1.9 0 0 0 .234-1.734c-.206-.592-.682-1.1-1.2-1.272-.847-.282-1.803-.276-2.516-.211a9.84 9.84 0 0 0-.443.05 9.365 9.365 0 0 0-.062-4.509A1.38 1.38 0 0 0 9.125.111L8.864.046zM11.5 14.721H8c-.51 0-.863-.069-1.14-.164-.281-.097-.506-.228-.776-.393l-.04-.024c-.555-.339-1.198-.731-2.49-.868-.333-.036-.554-.29-.554-.55V8.72c0-.254.226-.543.62-.65 1.095-.3 1.977-.996 2.614-1.708.635-.71 1.064-1.475 1.238-1.978.243-.7.407-1.768.482-2.85.025-.362.36-.594.667-.518l.262.066c.16.04.258.143.288.255a8.34 8.34 0 0 1-.145 4.725.5.5 0 0 0 .595.644l.003-.001.014-.003.058-.014a8.908 8.908 0 0 1 1.036-.157c.663-.06 1.457-.054 2.11.164.175.058.45.3.57.65.107.308.087.67-.266 1.022l-.353.353.353.354c.043.043.105.141.154.315.048.167.075.37.075.581 0 .212-.027.414-.075.582-.05.174-.111.272-.154.315l-.353.353.353.354c.047.047.109.177.005.488a2.224 2.224 0 0 1-.505.805l-.353.353.353.354c.006.005.041.05.041.17a.866.866 0 0 1-.121.416c-.165.288-.503.56-1.066.56z"/></svg>
+                                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.283433333333333 2.0303066666666663C9.095466666666667 2.0083933333333333 8.921333333333333 2.09014 8.828166666666666 2.1991199999999997C8.424633333333333 2.6711333333333336 8.332133333333333 3.3649466666666665 8.029333333333334 3.9012466666666663C7.630633333333333 4.607453333333333 7.258833333333333 5.034486666666666 6.800866666666666 5.436006666666666C6.42382 5.7665733333333336 6.042199999999999 5.987959999999999 5.666666666666666 6.09112L5.666666666666666 13.1497C6.19062 13.1611 6.751966666666666 13.168333333333333 7.333333333333333 13.168333333333333C8.831233333333333 13.168333333333333 10.1019 13.120766666666665 10.958166666666665 13.076699999999999C11.565133333333332 13.045433333333332 12.091966666666666 12.7451 12.366466666666668 12.256733333333333C12.7516 11.571599999999998 13.2264 10.5669 13.514166666666664 9.3835C13.7823 8.2808 13.904599999999999 7.374333333333333 13.959466666666666 6.734999999999999C13.984933333333332 6.438646666666667 13.750433333333334 6.166686666666667 13.386666666666665 6.166686666666667L10.065133333333332 6.166686666666667C9.898433333333333 6.166686666666667 9.742666666666667 6.08362 9.649833333333333 5.945166666666666C9.536066666666667 5.775493333333333 9.560033333333333 5.5828533333333334 9.6312 5.403346666666666C9.783966666666666 5.013846666666666 9.983933333333333 4.432846666666666 10.062766666666667 3.90454C10.1406 3.3830066666666667 10.121599999999999 2.9639466666666667 9.917133333333332 2.57626C9.697399999999998 2.1596933333333332 9.448266666666665 2.0495266666666665 9.283433333333333 2.0303066666666663zM10.773433333333333 5.166686666666666L13.386666666666665 5.166686666666666C14.269133333333333 5.166686666666666 15.036999999999999 5.875273333333333 14.9558 6.8206C14.897 7.505533333333333 14.767199999999999 8.462733333333333 14.485833333333334 9.6198C14.170333333333334 10.917200000000001 13.6532 12.008466666666665 13.238166666666666 12.746766666666666C12.7729 13.574433333333333 11.910266666666667 14.029 11.009566666666666 14.075366666666667C10.14 14.120166666666666 8.851766666666666 14.168333333333333 7.333333333333333 14.168333333333333C5.862206666666666 14.168333333333333 4.51776 14.1231 3.565173333333333 14.079633333333334C2.4932333333333334 14.030733333333332 1.5939999999999999 13.234466666666666 1.4786599999999999 12.143466666666665C1.4028 11.426066666666665 1.3333333333333333 10.4978 1.3333333333333333 9.501666666666665C1.3333333333333333 8.588966666666666 1.3916466666666667 7.761233333333333 1.4598999999999998 7.104466666666667C1.5791666666666666 5.95696 2.5641 5.166686666666666 3.671693333333333 5.166686666666666L5.166666666666666 5.166686666666666C5.3793066666666665 5.166686666666666 5.709213333333333 5.063186666666667 6.141613333333333 4.68408C6.516733333333333 4.355193333333333 6.816366666666667 4.015666666666666 7.158533333333333 3.409613333333333C7.5023 2.8007333333333335 7.6041 2.0920066666666663 8.068066666666667 1.54932C8.372133333333332 1.1936466666666665 8.8718 0.9755333333333334 9.399233333333333 1.03704C9.949866666666665 1.10124 10.457733333333334 1.4577866666666666 10.801633333333331 2.109713333333333C11.148866666666665 2.767993333333333 11.143799999999999 3.4356599999999995 11.051833333333335 4.0520933333333335C10.993899999999998 4.44022 10.875366666666666 4.852359999999999 10.773433333333333 5.166686666666666zM4.666666666666666 13.122166666666667L4.666666666666666 6.166686666666667L3.671693333333333 6.166686666666667C3.029613333333333 6.166686666666667 2.5161533333333335 6.615046666666666 2.4545466666666664 7.207833333333333C2.3890599999999997 7.837933333333333 2.333333333333333 8.630433333333333 2.333333333333333 9.501666666666665C2.333333333333333 10.453433333333333 2.399833333333333 11.345266666666667 2.473113333333333 12.038333333333334C2.533993333333333 12.614133333333331 3.0083466666666667 13.053199999999999 3.6107466666666665 13.0807C3.9228066666666668 13.094899999999999 4.278173333333333 13.109333333333334 4.666666666666666 13.122166666666667z" fill="currentColor"></path></svg>
                                 <span>${formatCount(r.like)}</span>
                             </button>
                             <span>${formatTime(r.ctime)}</span>
@@ -1899,12 +1953,22 @@ function buildSettingsUI() {
                             <span>后台音频保活</span>
                         </label>
                     </div>
-                    <div style="margin-top:8px;">
-                        <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;">默认打开模式：</label>
-                        <select id="bili-setting-default-size" class="text_pole">
-                            <option value="half" ${settings.defaultSize === 'half' ? 'selected' : ''}>小窗模式（电脑侧边小手机 / 手机半屏）</option>
-                            <option value="full" ${settings.defaultSize === 'full' ? 'selected' : ''}>全屏模式</option>
-                        </select>
+                    <div style="margin-top:8px;display:flex;gap:8px;">
+                        <div style="flex:1;">
+                            <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;">默认大小：</label>
+                            <select id="bili-setting-default-size" class="text_pole">
+                                <option value="half" ${settings.defaultSize === 'half' ? 'selected' : ''}>小窗模式</option>
+                                <option value="full" ${settings.defaultSize === 'full' ? 'selected' : ''}>全屏模式</option>
+                            </select>
+                        </div>
+                        <div style="flex:1;">
+                            <label for="bili-setting-open-pos" style="font-size:12px;opacity:0.85;">打开位置：</label>
+                            <select id="bili-setting-open-pos" class="text_pole">
+                                <option value="top" ${settings.openPos === 'top' ? 'selected' : ''}>靠上（留出顶栏）</option>
+                                <option value="middle" ${settings.openPos === 'middle' ? 'selected' : ''}>屏幕居中</option>
+                                <option value="bottom" ${settings.openPos === 'bottom' ? 'selected' : ''}>靠下（贴近底栏）</option>
+                            </select>
+                        </div>
                     </div>
                     <div style="margin-top:8px;">
                         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1949,6 +2013,11 @@ function buildSettingsUI() {
 
     document.getElementById('bili-setting-default-size').addEventListener('change', (e) => {
         getSettings().defaultSize = e.target.value;
+        saveSettingsDebounced();
+    });
+
+    document.getElementById('bili-setting-open-pos').addEventListener('change', (e) => {
+        getSettings().openPos = e.target.value;
         saveSettingsDebounced();
     });
 

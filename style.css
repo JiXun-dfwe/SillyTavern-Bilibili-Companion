@@ -525,10 +525,45 @@
     align-items: center;
     gap: 5px;
     padding: 6px 8px;
+    max-height: 48px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
     flex-shrink: 0;
     touch-action: none;
     user-select: none;
+    overflow: hidden;
+    transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, padding 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+}
+
+.bili-player-topbar.bili-topbar-collapsed {
+    max-height: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom-color: transparent !important;
+    opacity: 0;
+    pointer-events: none;
+}
+
+#bili-restore-topbar-btn {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 6;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0;
+}
+
+#bili-restore-topbar-btn.visible {
+    display: inline-flex;
 }
 
 #bili-overlay.bili-half .bili-header,

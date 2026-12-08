@@ -535,7 +535,7 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    transition: max-height 0.2s ease, height 0.2s ease;
+    transition: max-height 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, padding 0.26s cubic-bezier(0.22, 1, 0.36, 1);
     overflow: hidden;
 }
 
@@ -570,20 +570,21 @@
 
 .bili-video-box.bili-audio-mode {
     aspect-ratio: auto;
-    height: 62px;
+    max-height: 62px;
     background: rgba(255, 255, 255, 0.05);
     padding: 6px 10px;
     box-sizing: border-box;
     justify-content: flex-start;
 }
 
-/* Collapsed video state when user expands comments while paused */
+/* Collapsed video state: animate max-height + opacity identically in both directions */
 .bili-video-box.bili-video-collapsed {
-    height: 0 !important;
     max-height: 0 !important;
     min-height: 0 !important;
-    padding: 0 !important;
-    aspect-ratio: auto;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    opacity: 0;
+    pointer-events: none;
 }
 
 #bili-video-el {

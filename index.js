@@ -11,6 +11,7 @@ const defaultSettings = {
     autoNext: true,
     audioOnly: false,
     showDanmaku: true,
+    bgKeepAlive: true,
     defaultSize: 'half',
 };
 
@@ -25,7 +26,9 @@ const state = {
     miniOrb: false,
     commentsExpanded: false,
     halfTopPx: 52,
-    deskLeftPx: null,
+    halfLeftPx: null,
+    shouldBePlaying: false,
+    keepAliveCtx: null,
     currentVideo: null,
     hlsInstance: null,
     liveDanmuSource: null,
@@ -55,6 +58,7 @@ function getSettings() {
     if (typeof s.autoNext !== 'boolean') s.autoNext = true;
     if (typeof s.audioOnly !== 'boolean') s.audioOnly = false;
     if (typeof s.showDanmaku !== 'boolean') s.showDanmaku = true;
+    if (typeof s.bgKeepAlive !== 'boolean') s.bgKeepAlive = true;
     if (!s.defaultSize) s.defaultSize = 'half';
     return s;
 }
@@ -268,6 +272,12 @@ function buildUI() {
                 <button id="bili-audio-mode-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-headphones"></i><span>仅音频</span>
                 </button>
+                <button id="bili-pip-btn" class="bili-pill-btn" title="系统画中画小窗（切出酒馆可继续看）">
+                    <i class="fa-regular fa-clone"></i><span>画中画</span>
+                </button>
+                <button id="bili-keepalive-btn" class="bili-pill-btn" title="切出酒馆后尽量保持后台播放">
+                    <i class="fa-solid fa-shield-halved"></i><span>保活</span>
+                </button>
                 <button id="bili-autonext-btn" class="bili-pill-btn">
                     <i class="fa-solid fa-repeat"></i><span>连播</span>
                 </button>
@@ -354,14 +364,41 @@ function bindEvents() {
         else videoEl.pause();
     });
 
-    // Video state sync, danmaku & comments auto-expand behavior
+    // Video state sync, danmaku, background keep-alive & comments auto-expand behavior
     videoEl.addEventListener('play', () => {
+        state.shouldBePlaying = true;
+        ensureKeepAliveAudio();
         updateMiniPlayIcon();
+        if ('mediaSession' in navigator) {
+            try { navigator.mediaSession.playbackState = 'playing'; } catch { /* ignore */ }
+        }
         if (state.commentsExpanded) {
             setCommentsExpanded(false);
         }
     });
-    videoEl.addEventListener('pause', updateMiniPlayIcon);
+    videoEl.addEventListener('pause', () => {
+        if (!document.hidden) {
+            state.shouldBePlaying = false;
+            stopKeepAliveAudio();
+        } else if (getSettings().bgKeepAlive && state.shouldBePlaying && state.currentVideo) {
+            // Mobile browsers often auto-pause <video> right after switching apps; resume audio playback
+            setTimeout(() => {
+                if (document.hidden && state.shouldBePlaying && videoEl.paused) {
+                    videoEl.play().catch(() => {});
+                }
+            }, 120);
+        }
+        updateMiniPlayIcon();
+        if ('mediaSession' in navigator) {
+            try { navigator.mediaSession.playbackState = videoEl.paused ? 'paused' : 'playing'; } catch { /* ignore */ }
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!getSettings().bgKeepAlive || !state.currentVideo) return;
+        if (document.hidden && state.shouldBePlaying && videoEl.paused) {
+            videoEl.play().catch(() => {});
+        }
+    });
     videoEl.addEventListener('seeked', () => {
         clearDanmakuLayer();
         const t = videoEl.currentTime || 0;
@@ -415,6 +452,32 @@ function bindEvents() {
         s.audioOnly = !s.audioOnly;
         saveSettingsDebounced();
         syncToggleButtons();
+    });
+
+    document.getElementById('bili-keepalive-btn').addEventListener('click', () => {
+        const s = getSettings();
+        s.bgKeepAlive = !s.bgKeepAlive;
+        saveSettingsDebounced();
+        syncToggleButtons();
+        if (!s.bgKeepAlive) stopKeepAliveAudio();
+        else if (!videoEl.paused) ensureKeepAliveAudio();
+    });
+
+    document.getElementById('bili-pip-btn').addEventListener('click', async () => {
+        try {
+            if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+            } else if (typeof videoEl.requestPictureInPicture === 'function') {
+                await videoEl.requestPictureInPicture();
+            } else if (typeof videoEl.webkitSetPresentationMode === 'function') {
+                const mode = videoEl.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+                videoEl.webkitSetPresentationMode(mode);
+            } else if (typeof toastr !== 'undefined') {
+                toastr.info('当前浏览器不支持系统画中画，已自动启用后台音频保活');
+            }
+        } catch (err) {
+            if (typeof toastr !== 'undefined') toastr.warning(`画中画启动失败：${err.message}`);
+        }
     });
 
     document.getElementById('bili-autonext-btn').addEventListener('click', () => {
@@ -474,19 +537,19 @@ function bindEvents() {
         state.halfTopPx = nextTop;
         overlay.style.setProperty('--bili-half-top', `${Math.round(nextTop)}px`);
 
-        if (isDesktop()) {
-            const maxLeft = Math.max(8, window.innerWidth - overlay.offsetWidth - 8);
-            const nextLeft = Math.min(maxLeft, Math.max(8, startLeft + (e.clientX - startX)));
-            state.deskLeftPx = nextLeft;
-            overlay.style.setProperty('--bili-desk-left', `${Math.round(nextLeft)}px`);
-            overlay.style.setProperty('--bili-desk-right', 'auto');
+        const maxLeft = Math.max(0, window.innerWidth - overlay.offsetWidth);
+        if (maxLeft > 4) {
+            const nextLeft = Math.min(maxLeft, Math.max(0, startLeft + (e.clientX - startX)));
+            state.halfLeftPx = nextLeft;
+            overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
+            overlay.style.setProperty('--bili-half-right', 'auto');
         }
     });
     const endTopDrag = () => { dragTopActive = false; };
     topHandle.addEventListener('pointerup', endTopDrag);
     topHandle.addEventListener('pointercancel', endTopDrag);
 
-    // Bottom drag handle: resize height
+    // Bottom drag handle: resize height (can pull much higher up, min 140px)
     const bottomHandle = document.getElementById('bili-resize-handle');
     let dragHeightActive = false;
     bottomHandle.addEventListener('pointerdown', (e) => {
@@ -495,18 +558,14 @@ function bindEvents() {
     });
     bottomHandle.addEventListener('pointermove', (e) => {
         if (!dragHeightActive) return;
-        const newHeight = Math.min(window.innerHeight - state.halfTopPx - 8, Math.max(220, e.clientY - state.halfTopPx));
-        if (isDesktop()) {
-            overlay.style.setProperty('--bili-desk-height', `${Math.round(newHeight)}px`);
-        } else {
-            overlay.style.setProperty('--bili-half-height', `${Math.round(newHeight)}px`);
-        }
+        const newHeight = Math.min(window.innerHeight - state.halfTopPx - 8, Math.max(140, e.clientY - state.halfTopPx));
+        overlay.style.setProperty('--bili-half-height', `${Math.round(newHeight)}px`);
     });
     const endHeightDrag = () => { dragHeightActive = false; };
     bottomHandle.addEventListener('pointerup', endHeightDrag);
     bottomHandle.addEventListener('pointercancel', endHeightDrag);
 
-    // Desktop corner resize handle (width + height)
+    // Corner resize handle (width + height on both mobile & desktop)
     const cornerHandle = document.getElementById('bili-corner-resize');
     let dragCornerActive = false;
     let cStartX = 0;
@@ -522,18 +581,19 @@ function bindEvents() {
         cStartW = rect.width;
         cStartH = rect.height;
         cStartLeft = rect.left;
-        overlay.style.setProperty('--bili-desk-left', `${Math.round(cStartLeft)}px`);
-        overlay.style.setProperty('--bili-desk-right', 'auto');
+        state.halfLeftPx = cStartLeft;
+        overlay.style.setProperty('--bili-half-left', `${Math.round(cStartLeft)}px`);
+        overlay.style.setProperty('--bili-half-right', 'auto');
         cornerHandle.setPointerCapture(e.pointerId);
     });
     cornerHandle.addEventListener('pointermove', (e) => {
         if (!dragCornerActive) return;
-        const maxW = Math.max(320, window.innerWidth - cStartLeft - 8);
-        const maxH = Math.max(260, window.innerHeight - state.halfTopPx - 8);
-        const nextW = Math.min(maxW, Math.max(300, cStartW + (e.clientX - cStartX)));
-        const nextH = Math.min(maxH, Math.max(260, cStartH + (e.clientY - cStartY)));
-        overlay.style.setProperty('--bili-desk-width', `${Math.round(nextW)}px`);
-        overlay.style.setProperty('--bili-desk-height', `${Math.round(nextH)}px`);
+        const maxW = Math.max(240, window.innerWidth - cStartLeft - 4);
+        const maxH = Math.max(140, window.innerHeight - state.halfTopPx - 8);
+        const nextW = Math.min(maxW, Math.max(220, cStartW + (e.clientX - cStartX)));
+        const nextH = Math.min(maxH, Math.max(140, cStartH + (e.clientY - cStartY)));
+        overlay.style.setProperty('--bili-half-width', `${Math.round(nextW)}px`);
+        overlay.style.setProperty('--bili-half-height', `${Math.round(nextH)}px`);
     });
     const endCornerDrag = () => { dragCornerActive = false; };
     cornerHandle.addEventListener('pointerup', endCornerDrag);
@@ -603,12 +663,43 @@ function setupMiniBarDrag() {
     dragZone.addEventListener('pointercancel', () => { active = false; });
 }
 
+function ensureKeepAliveAudio() {
+    if (!getSettings().bgKeepAlive) return;
+    try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!state.keepAliveCtx) {
+            const ctx = new AC();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            gain.gain.value = 0.0001; // inaudible keep-alive pulse
+            osc.frequency.value = 1;
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            state.keepAliveCtx = ctx;
+        } else if (state.keepAliveCtx.state === 'suspended') {
+            state.keepAliveCtx.resume().catch(() => {});
+        }
+    } catch { /* ignore */ }
+}
+
+function stopKeepAliveAudio() {
+    if (state.keepAliveCtx) {
+        try {
+            state.keepAliveCtx.close();
+        } catch { /* ignore */ }
+        state.keepAliveCtx = null;
+    }
+}
+
 function syncToggleButtons() {
     const s = getSettings();
     document.getElementById('bili-danmaku-btn')?.classList.toggle('active', s.showDanmaku);
     document.getElementById('bili-danmaku-layer')?.classList.toggle('bili-dm-hidden', !s.showDanmaku);
     document.getElementById('bili-audio-mode-btn')?.classList.toggle('active', s.audioOnly);
     document.getElementById('bili-video-box')?.classList.toggle('bili-audio-mode', s.audioOnly);
+    document.getElementById('bili-keepalive-btn')?.classList.toggle('active', s.bgKeepAlive);
     document.getElementById('bili-autonext-btn')?.classList.toggle('active', s.autoNext);
 }
 
@@ -728,9 +819,9 @@ function applySizeMode(mode) {
         overlay.classList.toggle('bili-half', mode === 'half');
         if (mode === 'half') {
             overlay.style.setProperty('--bili-half-top', `${Math.round(state.halfTopPx)}px`);
-            if (isDesktop() && state.deskLeftPx !== null) {
-                overlay.style.setProperty('--bili-desk-left', `${Math.round(state.deskLeftPx)}px`);
-                overlay.style.setProperty('--bili-desk-right', 'auto');
+            if (state.halfLeftPx !== null) {
+                overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
+                overlay.style.setProperty('--bili-half-right', 'auto');
             }
         }
         const iconHtml = mode === 'half'
@@ -802,6 +893,8 @@ async function ensureHlsLib() {
 }
 
 function stopAndClose() {
+    state.shouldBePlaying = false;
+    stopKeepAliveAudio();
     destroyHls();
     stopLiveDanmaku();
     clearDanmakuLayer();
@@ -821,6 +914,8 @@ function stopAndClose() {
 }
 
 function backToFeed() {
+    state.shouldBePlaying = false;
+    stopKeepAliveAudio();
     destroyHls();
     stopLiveDanmaku();
     clearDanmakuLayer();

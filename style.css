@@ -159,6 +159,9 @@
 /* Mobile half-screen mode */
 #bili-overlay.bili-half {
     top: var(--bili-half-top, 48px);
+    left: var(--bili-half-left, 0px);
+    right: var(--bili-half-right, auto);
+    width: var(--bili-half-width, 100vw);
     height: var(--bili-half-height, 48dvh);
     padding-top: 0;
     padding-bottom: 0;
@@ -171,11 +174,11 @@
 /* Desktop floating phone-style window */
 @media (min-width: 768px) {
     #bili-overlay.bili-half {
-        width: var(--bili-desk-width, 390px);
-        height: var(--bili-desk-height, 76vh);
+        width: var(--bili-half-width, 390px);
+        height: var(--bili-half-height, 76vh);
         max-height: 92vh;
-        left: var(--bili-desk-left, auto);
-        right: var(--bili-desk-right, 20px);
+        left: var(--bili-half-left, auto);
+        right: var(--bili-half-right, 20px);
         top: var(--bili-half-top, 56px);
         border-radius: 18px;
     }
@@ -184,38 +187,37 @@
 #bili-corner-resize {
     display: none;
     position: absolute;
-    right: 2px;
-    bottom: 2px;
-    width: 18px;
-    height: 18px;
+    right: 0;
+    bottom: 0;
+    width: 30px;
+    height: 30px;
     cursor: nwse-resize;
     touch-action: none;
     z-index: 15;
     align-items: flex-end;
     justify-content: flex-end;
-    padding: 3px;
+    padding: 5px;
     box-sizing: border-box;
-    opacity: 0.55;
+    opacity: 0.65;
 }
 
 #bili-corner-resize::after {
     content: "";
-    width: 8px;
-    height: 8px;
-    border-right: 2px solid rgba(255, 255, 255, 0.7);
-    border-bottom: 2px solid rgba(255, 255, 255, 0.7);
+    width: 10px;
+    height: 10px;
+    border-right: 2px solid rgba(255, 255, 255, 0.78);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.78);
     border-bottom-right-radius: 2px;
 }
 
-@media (min-width: 768px) {
-    #bili-overlay.bili-half #bili-corner-resize {
-        display: flex;
-    }
+#bili-overlay.bili-half #bili-corner-resize {
+    display: flex;
 }
 
 .bili-drag-handle {
     display: none;
-    height: 10px;
+    position: relative;
+    height: 12px;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
@@ -229,7 +231,14 @@
 }
 
 #bili-resize-handle {
+    height: 18px;
     cursor: ns-resize;
+}
+
+#bili-resize-handle::before {
+    content: "";
+    position: absolute;
+    inset: -12px 34px 0 0;
 }
 
 #bili-overlay.bili-half .bili-drag-handle {

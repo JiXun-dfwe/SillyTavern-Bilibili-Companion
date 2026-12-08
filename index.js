@@ -13,7 +13,9 @@ const defaultSettings = {
     showDanmaku: true,
     bgKeepAlive: true,
     defaultSize: 'half',
-    openPos: 'top', // 'top' | 'middle' | 'bottom'
+    openTopPx: 52,
+    openLeftPx: '',
+    topbarCollapsed: false,
 };
 
 const state = {
@@ -68,7 +70,9 @@ function getSettings() {
     if (typeof s.showDanmaku !== 'boolean') s.showDanmaku = true;
     if (typeof s.bgKeepAlive !== 'boolean') s.bgKeepAlive = true;
     if (!s.defaultSize) s.defaultSize = 'half';
-    if (!s.openPos) s.openPos = 'top';
+    if (s.openTopPx === undefined || s.openTopPx === null) s.openTopPx = 52;
+    if (s.openLeftPx === undefined || s.openLeftPx === null) s.openLeftPx = '';
+    if (typeof s.topbarCollapsed !== 'boolean') s.topbarCollapsed = false;
     return s;
 }
 
@@ -327,6 +331,7 @@ function buildUI() {
     bindEvents();
     applyFabVisibility();
     syncToggleButtons();
+    setTopbarCollapsed(getSettings().topbarCollapsed, false);
 }
 
 function setCommentsExpanded(expanded) {
@@ -335,10 +340,14 @@ function setCommentsExpanded(expanded) {
     if (box) box.classList.toggle('bili-video-collapsed', state.commentsExpanded);
 }
 
-function setTopbarCollapsed(collapsed) {
+function setTopbarCollapsed(collapsed, persist = true) {
     state.topbarCollapsed = Boolean(collapsed);
     document.getElementById('bili-player-topbar')?.classList.toggle('bili-topbar-collapsed', state.topbarCollapsed);
     document.getElementById('bili-restore-topbar-btn')?.classList.toggle('visible', state.topbarCollapsed);
+    if (persist) {
+        getSettings().topbarCollapsed = state.topbarCollapsed;
+        saveSettingsDebounced();
+    }
 }
 
 function bindEvents() {
@@ -476,7 +485,7 @@ function bindEvents() {
         if (!pbTrack) return;
         const dx = e.clientX - pbStartX;
         const dy = e.clientY - pbStartY;
-        if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
             pbTrack = false;
             backToFeed();
             return;
@@ -547,7 +556,7 @@ function bindEvents() {
             if (!tracking) return;
             const dx = e.clientX - sx;
             const dy = e.clientY - sy;
-            if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
                 tracking = false;
                 swiped = true;
                 backToFeed();
@@ -1119,7 +1128,6 @@ function stopAndClose() {
     }
     state.currentVideo = null;
     setCommentsExpanded(false);
-    setTopbarCollapsed(false);
     closeLoginModal();
     document.getElementById('bili-player-view').classList.remove('active');
     document.getElementById('bili-feed-view').style.display = 'flex';
@@ -1140,7 +1148,6 @@ function backToFeed() {
         videoEl.load();
     }
     setCommentsExpanded(false);
-    setTopbarCollapsed(false);
     document.getElementById('bili-player-view').classList.remove('active');
     document.getElementById('bili-feed-view').style.display = 'flex';
 }
@@ -1161,19 +1168,27 @@ function triggerSearch() {
 }
 
 async function openDrawer(preferredSize = 'half') {
+    const s = getSettings();
+    const topNum = Number(s.openTopPx);
+    state.halfTopPx = Number.isFinite(topNum) ? Math.max(0, topNum) : 52;
+    const hasLeft = String(s.openLeftPx ?? '').trim() !== '' && Number.isFinite(Number(s.openLeftPx));
+    state.halfLeftPx = hasLeft ? Math.max(0, Number(s.openLeftPx)) : null;
+
     applySizeMode(preferredSize === 'full' ? 'full' : 'half');
     if (state.viewSize === 'half') {
         const overlay = document.getElementById('bili-overlay');
-        const h = overlay.offsetHeight || Math.round(window.innerHeight * 0.48);
-        const pos = getSettings().openPos || 'top';
-        if (pos === 'middle') {
-            state.halfTopPx = Math.max(40, Math.round((window.innerHeight - h) / 2));
-        } else if (pos === 'bottom') {
-            state.halfTopPx = Math.max(40, window.innerHeight - h - 64);
+        const maxTop = Math.max(0, window.innerHeight - (overlay.offsetHeight || 200) - 8);
+        state.halfTopPx = Math.min(maxTop, state.halfTopPx);
+        overlay.style.setProperty('--bili-half-top', `${Math.round(state.halfTopPx)}px`);
+        if (state.halfLeftPx !== null) {
+            const maxLeft = Math.max(0, window.innerWidth - (overlay.offsetWidth || 300));
+            state.halfLeftPx = Math.min(maxLeft, state.halfLeftPx);
+            overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
+            overlay.style.setProperty('--bili-half-right', 'auto');
         } else {
-            state.halfTopPx = 52;
+            overlay.style.removeProperty('--bili-half-left');
+            overlay.style.removeProperty('--bili-half-right');
         }
-        overlay.style.setProperty('--bili-half-top', `${state.halfTopPx}px`);
     }
 
     if (state.pluginAvailable === null) {
@@ -1953,21 +1968,21 @@ function buildSettingsUI() {
                             <span>后台音频保活</span>
                         </label>
                     </div>
-                    <div style="margin-top:8px;display:flex;gap:8px;">
-                        <div style="flex:1;">
+                    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                        <div style="flex:1;min-width:110px;">
                             <label for="bili-setting-default-size" style="font-size:12px;opacity:0.85;">默认大小：</label>
                             <select id="bili-setting-default-size" class="text_pole">
                                 <option value="half" ${settings.defaultSize === 'half' ? 'selected' : ''}>小窗模式</option>
                                 <option value="full" ${settings.defaultSize === 'full' ? 'selected' : ''}>全屏模式</option>
                             </select>
                         </div>
-                        <div style="flex:1;">
-                            <label for="bili-setting-open-pos" style="font-size:12px;opacity:0.85;">打开位置：</label>
-                            <select id="bili-setting-open-pos" class="text_pole">
-                                <option value="top" ${settings.openPos === 'top' ? 'selected' : ''}>靠上（留出顶栏）</option>
-                                <option value="middle" ${settings.openPos === 'middle' ? 'selected' : ''}>屏幕居中</option>
-                                <option value="bottom" ${settings.openPos === 'bottom' ? 'selected' : ''}>靠下（贴近底栏）</option>
-                            </select>
+                        <div style="flex:1;min-width:95px;">
+                            <label for="bili-setting-open-top" style="font-size:12px;opacity:0.85;">距顶部 (px)：</label>
+                            <input id="bili-setting-open-top" class="text_pole" type="number" min="0" max="2000" value="${escapeHtml(settings.openTopPx)}" />
+                        </div>
+                        <div style="flex:1;min-width:95px;">
+                            <label for="bili-setting-open-left" style="font-size:12px;opacity:0.85;">距左侧 (px，空=靠右)：</label>
+                            <input id="bili-setting-open-left" class="text_pole" type="number" min="0" max="3000" placeholder="自动" value="${escapeHtml(settings.openLeftPx)}" />
                         </div>
                     </div>
                     <div style="margin-top:8px;">
@@ -2016,8 +2031,15 @@ function buildSettingsUI() {
         saveSettingsDebounced();
     });
 
-    document.getElementById('bili-setting-open-pos').addEventListener('change', (e) => {
-        getSettings().openPos = e.target.value;
+    document.getElementById('bili-setting-open-top').addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        getSettings().openTopPx = val === '' ? 0 : Math.max(0, Number(val) || 0);
+        saveSettingsDebounced();
+    });
+
+    document.getElementById('bili-setting-open-left').addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        getSettings().openLeftPx = val === '' ? '' : Math.max(0, Number(val) || 0);
         saveSettingsDebounced();
     });
 

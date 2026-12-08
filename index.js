@@ -323,6 +323,7 @@ function buildUI() {
             <div class="bili-drag-pill"></div>
         </div>
         <div id="bili-corner-resize" title="拖动调整窗口宽高"></div>
+        <div id="bili-corner-move" title="拖动移动视窗"><i class="fa-solid fa-up-down-left-right"></i></div>
 
         <div id="bili-login-modal"></div>
     `;
@@ -747,14 +748,14 @@ function bindEvents() {
     bottomHandle.addEventListener('pointerup', endHeightDrag);
     bottomHandle.addEventListener('pointercancel', endHeightDrag);
 
-    // Corner resize handle (width + height on both mobile & desktop)
+    // Bottom-left corner resize handle (width + height)
     const cornerHandle = document.getElementById('bili-corner-resize');
     let dragCornerActive = false;
     let cStartX = 0;
     let cStartY = 0;
     let cStartW = 0;
     let cStartH = 0;
-    let cStartLeft = 0;
+    let cStartRight = 0;
     cornerHandle.addEventListener('pointerdown', (e) => {
         dragCornerActive = true;
         const rect = overlay.getBoundingClientRect();
@@ -762,24 +763,62 @@ function bindEvents() {
         cStartY = e.clientY;
         cStartW = rect.width;
         cStartH = rect.height;
-        cStartLeft = rect.left;
-        state.halfLeftPx = cStartLeft;
-        overlay.style.setProperty('--bili-half-left', `${Math.round(cStartLeft)}px`);
-        overlay.style.setProperty('--bili-half-right', 'auto');
+        cStartRight = rect.right;
         cornerHandle.setPointerCapture(e.pointerId);
     });
     cornerHandle.addEventListener('pointermove', (e) => {
         if (!dragCornerActive) return;
-        const maxW = Math.max(240, window.innerWidth - cStartLeft - 4);
+        const dx = e.clientX - cStartX;
+        const maxW = Math.max(220, cStartRight - 4);
+        const nextW = Math.min(maxW, Math.max(220, cStartW - dx));
+        const nextLeft = Math.max(0, cStartRight - nextW);
         const maxH = Math.max(140, window.innerHeight - state.halfTopPx - 8);
-        const nextW = Math.min(maxW, Math.max(220, cStartW + (e.clientX - cStartX)));
         const nextH = Math.min(maxH, Math.max(140, cStartH + (e.clientY - cStartY)));
+
+        state.halfLeftPx = nextLeft;
+        overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
+        overlay.style.setProperty('--bili-half-right', 'auto');
         overlay.style.setProperty('--bili-half-width', `${Math.round(nextW)}px`);
         overlay.style.setProperty('--bili-half-height', `${Math.round(nextH)}px`);
     });
     const endCornerDrag = () => { dragCornerActive = false; };
     cornerHandle.addEventListener('pointerup', endCornerDrag);
     cornerHandle.addEventListener('pointercancel', endCornerDrag);
+
+    // Bottom-right corner move handle (move entire floating window)
+    const moveHandle = document.getElementById('bili-corner-move');
+    let dragMoveActive = false;
+    let mStartX = 0;
+    let mStartY = 0;
+    let mStartTop = 0;
+    let mStartLeft = 0;
+    moveHandle.addEventListener('pointerdown', (e) => {
+        dragMoveActive = true;
+        const rect = overlay.getBoundingClientRect();
+        mStartX = e.clientX;
+        mStartY = e.clientY;
+        mStartTop = rect.top;
+        mStartLeft = rect.left;
+        moveHandle.setPointerCapture(e.pointerId);
+    });
+    moveHandle.addEventListener('pointermove', (e) => {
+        if (!dragMoveActive) return;
+        const maxTop = Math.max(40, window.innerHeight - overlay.offsetHeight - 8);
+        const nextTop = Math.min(maxTop, Math.max(0, mStartTop + (e.clientY - mStartY)));
+        state.halfTopPx = nextTop;
+        overlay.style.setProperty('--bili-half-top', `${Math.round(nextTop)}px`);
+
+        const maxLeft = Math.max(0, window.innerWidth - overlay.offsetWidth);
+        if (maxLeft > 4) {
+            const nextLeft = Math.min(maxLeft, Math.max(0, mStartLeft + (e.clientX - mStartX)));
+            state.halfLeftPx = nextLeft;
+            overlay.style.setProperty('--bili-half-left', `${Math.round(nextLeft)}px`);
+            overlay.style.setProperty('--bili-half-right', 'auto');
+        }
+    });
+    const endMoveDrag = () => { dragMoveActive = false; };
+    moveHandle.addEventListener('pointerup', endMoveDrag);
+    moveHandle.addEventListener('pointercancel', endMoveDrag);
 
     // Extensions menu item
     const extMenu = document.getElementById('extensionsMenu');

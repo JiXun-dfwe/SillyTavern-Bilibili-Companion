@@ -193,15 +193,15 @@
 #bili-corner-resize {
     display: none;
     position: absolute;
-    right: 0;
+    left: 0;
     bottom: 0;
     width: 30px;
     height: 30px;
-    cursor: nwse-resize;
+    cursor: nesw-resize;
     touch-action: none;
     z-index: 15;
     align-items: flex-end;
-    justify-content: flex-end;
+    justify-content: flex-start;
     padding: 5px;
     box-sizing: border-box;
     opacity: 0.65;
@@ -211,12 +211,32 @@
     content: "";
     width: 10px;
     height: 10px;
-    border-right: 2px solid rgba(255, 255, 255, 0.78);
+    border-left: 2px solid rgba(255, 255, 255, 0.78);
     border-bottom: 2px solid rgba(255, 255, 255, 0.78);
-    border-bottom-right-radius: 2px;
+    border-bottom-left-radius: 2px;
 }
 
-#bili-overlay.bili-half #bili-corner-resize {
+#bili-corner-move {
+    display: none;
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 30px;
+    height: 30px;
+    cursor: move;
+    touch-action: none;
+    z-index: 15;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 5px;
+    box-sizing: border-box;
+    opacity: 0.65;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+#bili-overlay.bili-half #bili-corner-resize,
+#bili-overlay.bili-half #bili-corner-move {
     display: flex;
 }
 
@@ -235,7 +255,7 @@
 #bili-resize-handle::before {
     content: "";
     position: absolute;
-    inset: -6px 32px 0 0;
+    inset: -6px 32px 0 32px;
 }
 
 #bili-overlay.bili-half .bili-drag-handle {

@@ -578,7 +578,12 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
-                // Swipe up: collapse both top titlebar and bottom dropdown/controls in one step
+                if (state.topbarCollapsed && state.bottomCompact) {
+                    // 2nd swipe up when already collapsed: minimize to mini bar (边聊边听)
+                    minimizeToMiniBar();
+                    return;
+                }
+                // 1st swipe up: collapse both top titlebar and bottom dropdown/controls in one step
                 if (!state.topbarCollapsed) {
                     setTopbarCollapsed(true);
                 }

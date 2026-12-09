@@ -578,29 +578,31 @@ function bindEvents() {
         if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.25) {
             vTracking = false;
             if (dy < 0) {
+                // Swipe up: collapse both top titlebar and bottom dropdown/controls in one step
                 if (!state.topbarCollapsed) {
-                    // 1st swipe up: collapse top titlebar
                     setTopbarCollapsed(true);
-                } else if (!state.bottomCompact) {
-                    // 2nd swipe up: collapse bottom border tightly to video edge
+                }
+                if (!state.bottomCompact) {
                     state.prevHalfHeight = overlay.style.getPropertyValue('--bili-half-height') || '';
                     const boxH = videoBox.offsetHeight || 200;
                     const tightH = boxH + 4;
                     if (state.viewSize !== 'half') applySizeMode('half');
                     overlay.style.setProperty('--bili-half-height', `${Math.round(tightH)}px`);
                     setBottomCompact(true);
+                    clampOverlayToViewport();
                 }
             } else {
+                // Swipe down: expand both bottom dropdown/controls and top titlebar in one step
                 if (state.bottomCompact) {
-                    // 1st swipe down when bottom is compact: restore bottom border & drag handle
                     setBottomCompact(false);
                     if (state.prevHalfHeight) {
                         overlay.style.setProperty('--bili-half-height', state.prevHalfHeight);
                     } else {
                         overlay.style.removeProperty('--bili-half-height');
                     }
-                } else if (state.topbarCollapsed) {
-                    // 2nd swipe down when topbar is collapsed: restore titlebar
+                    clampOverlayToViewport();
+                }
+                if (state.topbarCollapsed) {
                     setTopbarCollapsed(false);
                 }
             }
@@ -631,7 +633,7 @@ function bindEvents() {
             if (!tracking) return;
             const dx = e.clientX - sx;
             const dy = e.clientY - sy;
-            if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
                 tracking = false;
                 swiped = true;
                 backToFeed();
@@ -1228,6 +1230,67 @@ function updateMiniPlayIcon() {
     }
 }
 
+function clampOverlayToViewport() {
+    const overlay = document.getElementById('bili-overlay');
+    if (!overlay || !overlay.classList.contains('bili-open') || state.viewSize !== 'half') return;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // On mobile, ensure width never overflows viewport and reset off-screen desktop left/width
+    if (!isDesktop()) {
+        const curW = overlay.offsetWidth || vw;
+        if (curW > vw) {
+            overlay.style.setProperty('--bili-half-width', `${vw}px`);
+        }
+        const effectiveW = Math.min(curW, vw);
+        if (effectiveW >= vw - 2) {
+            state.halfLeftPx = null;
+            overlay.style.setProperty('--bili-half-left', '0px');
+            overlay.style.setProperty('--bili-half-right', 'auto');
+        } else if (state.halfLeftPx !== null) {
+            const maxLeft = Math.max(0, vw - effectiveW);
+            state.halfLeftPx = Math.min(maxLeft, Math.max(0, state.halfLeftPx));
+            overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
+            overlay.style.setProperty('--bili-half-right', 'auto');
+        }
+    } else if (state.halfLeftPx !== null) {
+        const maxLeft = Math.max(0, vw - (overlay.offsetWidth || 300));
+        state.halfLeftPx = Math.min(maxLeft, Math.max(0, state.halfLeftPx));
+        overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
+        overlay.style.setProperty('--bili-half-right', 'auto');
+    }
+
+    const curH = overlay.offsetHeight || Math.round(vh * 0.48);
+    if (curH > vh - 12) {
+        overlay.style.setProperty('--bili-half-height', `${Math.max(140, vh - 16)}px`);
+    }
+    const maxTop = Math.max(0, vh - Math.min(curH, vh - 12) - 8);
+    state.halfTopPx = Math.min(maxTop, Math.max(0, state.halfTopPx));
+    overlay.style.setProperty('--bili-half-top', `${Math.round(state.halfTopPx)}px`);
+}
+
+function clampMiniBarToViewport() {
+    const miniBar = document.getElementById('bili-mini-bar');
+    if (!miniBar || !miniBar.classList.contains('bili-open')) return;
+    if (!miniBar.style.left && !miniBar.style.top) return;
+    const maxLeft = Math.max(4, window.innerWidth - (miniBar.offsetWidth || 48) - 4);
+    const maxTop = Math.max(4, window.innerHeight - (miniBar.offsetHeight || 48) - 4);
+    const curLeft = parseFloat(miniBar.style.left);
+    const curTop = parseFloat(miniBar.style.top);
+    if (Number.isFinite(curLeft)) {
+        miniBar.style.left = `${Math.round(Math.min(maxLeft, Math.max(4, curLeft)))}px`;
+    }
+    if (Number.isFinite(curTop)) {
+        miniBar.style.top = `${Math.round(Math.min(maxTop, Math.max(4, curTop)))}px`;
+    }
+}
+
+window.addEventListener('resize', () => {
+    clampOverlayToViewport();
+    clampMiniBarToViewport();
+});
+
 function applySizeMode(mode) {
     const overlay = document.getElementById('bili-overlay');
     const miniBar = document.getElementById('bili-mini-bar');
@@ -1237,6 +1300,7 @@ function applySizeMode(mode) {
         overlay.classList.remove('bili-open');
         miniBar.classList.add('bili-open');
         miniBar.classList.toggle('bili-orb', state.miniOrb);
+        clampMiniBarToViewport();
         updateMiniBarInfo();
     } else {
         miniBar.classList.remove('bili-open');
@@ -1248,6 +1312,7 @@ function applySizeMode(mode) {
                 overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
                 overlay.style.setProperty('--bili-half-right', 'auto');
             }
+            clampOverlayToViewport();
         }
         const iconHtml = mode === 'half'
             ? '<i class="fa-solid fa-expand"></i>'
@@ -1380,18 +1445,11 @@ async function openDrawer(preferredSize = 'half') {
     applySizeMode(preferredSize === 'full' ? 'full' : 'half');
     if (state.viewSize === 'half') {
         const overlay = document.getElementById('bili-overlay');
-        const maxTop = Math.max(0, window.innerHeight - (overlay.offsetHeight || 200) - 8);
-        state.halfTopPx = Math.min(maxTop, state.halfTopPx);
-        overlay.style.setProperty('--bili-half-top', `${Math.round(state.halfTopPx)}px`);
-        if (state.halfLeftPx !== null) {
-            const maxLeft = Math.max(0, window.innerWidth - (overlay.offsetWidth || 300));
-            state.halfLeftPx = Math.min(maxLeft, state.halfLeftPx);
-            overlay.style.setProperty('--bili-half-left', `${Math.round(state.halfLeftPx)}px`);
-            overlay.style.setProperty('--bili-half-right', 'auto');
-        } else {
+        if (state.halfLeftPx === null) {
             overlay.style.removeProperty('--bili-half-left');
             overlay.style.removeProperty('--bili-half-right');
         }
+        clampOverlayToViewport();
     }
 
     if (state.pluginAvailable === null) {

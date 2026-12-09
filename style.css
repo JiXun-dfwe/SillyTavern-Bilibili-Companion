@@ -687,6 +687,7 @@
     width: 100%;
     height: 100%;
     background: #000;
+    touch-action: none;
 }
 
 /* Keep video element active in DOM (not display:none) so mobile audio keeps playing */

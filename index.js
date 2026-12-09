@@ -15,6 +15,8 @@ const defaultSettings = {
     defaultSize: 'half',
     openTopPx: 52,
     openLeftPx: '',
+    fabLeftPx: '',
+    fabTopPx: '',
     topbarCollapsed: false,
     scrollTitle: true,
     spinDisc: true,
@@ -77,6 +79,8 @@ function getSettings() {
     if (!s.defaultSize) s.defaultSize = 'half';
     if (s.openTopPx === undefined || s.openTopPx === null) s.openTopPx = 52;
     if (s.openLeftPx === undefined || s.openLeftPx === null) s.openLeftPx = '';
+    if (s.fabLeftPx === undefined || s.fabLeftPx === null) s.fabLeftPx = '';
+    if (s.fabTopPx === undefined || s.fabTopPx === null) s.fabTopPx = '';
     if (typeof s.topbarCollapsed !== 'boolean') s.topbarCollapsed = false;
     if (typeof s.scrollTitle !== 'boolean') s.scrollTitle = true;
     if (typeof s.spinDisc !== 'boolean') s.spinDisc = true;
@@ -108,9 +112,23 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;');
 }
 
-function proxyImg(url) {
+function proxyImg(url, variant = 'thumb') {
     if (!url) return '';
-    return `${API_BASE}/img?url=${encodeURIComponent(url)}`;
+    let target = String(url).trim();
+    if (target.startsWith('//')) target = `https:${target}`;
+    // Request Bilibili CDN WebP thumbnails/avatars instead of full-res originals
+    if (
+        variant &&
+        target.includes('.hdslb.com/') &&
+        !target.includes('@') &&
+        !/\.gif(\?|$)/i.test(target) &&
+        /\.(jpe?g|png|webp)(\?|$)/i.test(target)
+    ) {
+        const suffix = variant === 'avatar' ? '@96w_96h_1c.webp' : '@480w_270h_1c.webp';
+        const qIdx = target.indexOf('?');
+        target = qIdx === -1 ? `${target}${suffix}` : `${target.slice(0, qIdx)}${suffix}${target.slice(qIdx)}`;
+    }
+    return `${API_BASE}/img?url=${encodeURIComponent(target)}`;
 }
 
 async function fetchJsonSafe(url, options = {}) {
@@ -165,7 +183,7 @@ function updateLoginButtonUI() {
     const btn = document.getElementById('bili-login-btn');
     if (!btn) return;
     if (state.user.isLogin && state.user.face) {
-        btn.innerHTML = `<img src="${proxyImg(state.user.face)}" alt="" />`;
+        btn.innerHTML = `<img src="${proxyImg(state.user.face, 'avatar')}" alt="" />`;
         btn.title = state.user.uname;
     } else if (state.user.isLogin) {
         btn.innerHTML = '<i class="fa-solid fa-user-check" style="color:#fb7299;"></i>';
@@ -192,8 +210,8 @@ function buildUI() {
 
     const fab = document.createElement('button');
     fab.id = 'bili-fab';
+    fab.title = '点击打开 B站，长按可拖动位置';
     fab.innerHTML = '<span style="font-size:15px;font-weight:800;letter-spacing:-0.5px;">B站</span>';
-    fab.addEventListener('click', () => openDrawer(getSettings().defaultSize));
     document.body.appendChild(fab);
 
     const miniBar = document.createElement('div');
@@ -411,6 +429,7 @@ function bindEvents() {
     document.getElementById('bili-player-minimize-btn').addEventListener('click', minimizeToMiniBar);
     document.getElementById('bili-bg-play-btn').addEventListener('click', minimizeToMiniBar);
 
+    setupFabDrag();
     setupMiniBarDrag();
     document.getElementById('bili-mini-expand').addEventListener('click', () => openDrawer('half'));
     document.getElementById('bili-mini-next').addEventListener('click', () => playNextInQueue());
@@ -886,6 +905,88 @@ function bindEvents() {
         item.addEventListener('click', () => openDrawer(getSettings().defaultSize));
         extMenu.appendChild(item);
     }
+}
+
+function applyFabPosition() {
+    const fab = document.getElementById('bili-fab');
+    if (!fab) return;
+    const s = getSettings();
+    const leftVal = Number(s.fabLeftPx);
+    const topVal = Number(s.fabTopPx);
+    if (Number.isFinite(leftVal) && s.fabLeftPx !== '' && Number.isFinite(topVal) && s.fabTopPx !== '') {
+        const w = fab.offsetWidth || 44;
+        const h = fab.offsetHeight || 44;
+        const maxLeft = Math.max(4, window.innerWidth - w - 4);
+        const maxTop = Math.max(4, window.innerHeight - h - 4);
+        fab.style.left = `${Math.round(Math.min(maxLeft, Math.max(4, leftVal)))}px`;
+        fab.style.top = `${Math.round(Math.min(maxTop, Math.max(4, topVal)))}px`;
+        fab.style.right = 'auto';
+        fab.style.bottom = 'auto';
+    }
+}
+
+function setupFabDrag() {
+    const fab = document.getElementById('bili-fab');
+    if (!fab) return;
+    applyFabPosition();
+
+    let active = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+
+    fab.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        active = true;
+        moved = false;
+        const rect = fab.getBoundingClientRect();
+        startX = e.clientX;
+        startY = e.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        fab.classList.add('bili-dragging');
+        fab.setPointerCapture(e.pointerId);
+    });
+
+    fab.addEventListener('pointermove', (e) => {
+        if (!active) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true;
+        if (!moved) return;
+        const maxLeft = Math.max(4, window.innerWidth - (fab.offsetWidth || 44) - 4);
+        const maxTop = Math.max(4, window.innerHeight - (fab.offsetHeight || 44) - 4);
+        const nextLeft = Math.min(maxLeft, Math.max(4, origLeft + dx));
+        const nextTop = Math.min(maxTop, Math.max(4, origTop + dy));
+        fab.style.left = `${Math.round(nextLeft)}px`;
+        fab.style.top = `${Math.round(nextTop)}px`;
+        fab.style.right = 'auto';
+        fab.style.bottom = 'auto';
+    });
+
+    const onUp = () => {
+        if (!active) return;
+        active = false;
+        fab.classList.remove('bili-dragging');
+        if (moved) {
+            const rect = fab.getBoundingClientRect();
+            const s = getSettings();
+            s.fabLeftPx = Math.round(rect.left);
+            s.fabTopPx = Math.round(rect.top);
+            saveSettingsDebounced();
+        } else {
+            openDrawer(getSettings().defaultSize);
+        }
+    };
+
+    fab.addEventListener('pointerup', onUp);
+    fab.addEventListener('pointercancel', () => {
+        active = false;
+        fab.classList.remove('bili-dragging');
+    });
+    window.addEventListener('resize', applyFabPosition);
 }
 
 function setupMiniBarDrag() {
@@ -1597,8 +1698,9 @@ async function openVideo(bvid, cid = null, fromHistory = false) {
     document.getElementById('bili-ext-link').href = `https://www.bilibili.com/video/${encodeURIComponent(bvid)}`;
 
     try {
+        const startAudioOnly = getSettings().audioOnly;
         const q = cid ? `bvid=${encodeURIComponent(bvid)}&cid=${cid}` : `bvid=${encodeURIComponent(bvid)}`;
-        const data = await fetchJsonSafe(`${API_BASE}/video?${q}`);
+        const data = await fetchJsonSafe(`${API_BASE}/video?${q}${startAudioOnly ? '&audio=1' : ''}`);
 
         const v = data.video;
         state.currentVideo = v;
@@ -1607,7 +1709,6 @@ async function openVideo(bvid, cid = null, fromHistory = false) {
 
         setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
-        const startAudioOnly = getSettings().audioOnly;
         state.currentStreamHasVideo = !startAudioOnly;
         videoEl.src = startAudioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
@@ -1708,8 +1809,9 @@ async function openBangumi(seasonId, epId = 0) {
     document.getElementById('bili-ext-link').href = `https://www.bilibili.com/bangumi/play/ss${seasonId}`;
 
     try {
+        const startAudioOnly = getSettings().audioOnly;
         const q = epId ? `season_id=${seasonId}&ep_id=${epId}` : `season_id=${seasonId}`;
-        const data = await fetchJsonSafe(`${API_BASE}/bangumi/detail?${q}`);
+        const data = await fetchJsonSafe(`${API_BASE}/bangumi/detail?${q}${startAudioOnly ? '&audio=1' : ''}`);
 
         const v = data.video;
         state.currentVideo = v;
@@ -1718,7 +1820,6 @@ async function openBangumi(seasonId, epId = 0) {
 
         setMarqueeTitle(document.getElementById('bili-player-header-title'), v.title);
         videoEl.poster = proxyImg(v.pic);
-        const startAudioOnly = getSettings().audioOnly;
         state.currentStreamHasVideo = !startAudioOnly;
         videoEl.src = startAudioOnly ? `${v.streamUrl}&audio=1` : v.streamUrl;
         videoEl.load();
@@ -1895,7 +1996,7 @@ function renderComments(hasMore) {
 
             return `
                 <div class="bili-comment-item">
-                    <img class="bili-comment-avatar" loading="lazy" src="${proxyImg(r.avatar)}" alt="" />
+                    <img class="bili-comment-avatar" loading="lazy" src="${proxyImg(r.avatar, 'avatar')}" alt="" />
                     <div class="bili-comment-body">
                         <div class="bili-comment-user">
                             <span>${escapeHtml(r.uname)}</span>

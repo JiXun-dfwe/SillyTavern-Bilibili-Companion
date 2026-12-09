@@ -20,13 +20,57 @@ const MIXIN_KEY_ENC_TAB = [
 ];
 
 let wbiCache = { mixinKey: '', expiresAt: 0 };
+let wbiInFlight = null;
 let buvidCache = { buvid3: '', buvid4: '', expiresAt: 0 };
+let buvidInFlight = null;
 let userSessdata = '';
 
 // Cache resolved MP4 URLs briefly so <video> Range requests don't re-hit playurl every seek
 const playUrlCache = new Map();
+const playUrlInFlight = new Map();
 const liveUrlCache = new Map();
 const PLAY_URL_TTL_MS = 15 * 60 * 1000;
+
+// Bounded LRU cache for proxied thumbnails/avatars to cut mobile LAN & upstream latency
+const imgCache = new Map();
+const imgInFlight = new Map();
+let imgCacheBytes = 0;
+const IMG_CACHE_MAX_ITEMS = 150;
+const IMG_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const IMG_CACHE_MAX_SINGLE = 512 * 1024;
+const IMG_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function getCachedImg(url) {
+    const entry = imgCache.get(url);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+        imgCache.delete(url);
+        imgCacheBytes -= entry.buf.length;
+        return null;
+    }
+    // Refresh LRU order
+    imgCache.delete(url);
+    imgCache.set(url, entry);
+    return entry;
+}
+
+function setCachedImg(url, buf, contentType) {
+    if (!buf || buf.length === 0 || buf.length > IMG_CACHE_MAX_SINGLE) return;
+    const existing = imgCache.get(url);
+    if (existing) {
+        imgCache.delete(url);
+        imgCacheBytes -= existing.buf.length;
+    }
+    while (imgCache.size >= IMG_CACHE_MAX_ITEMS || imgCacheBytes + buf.length > IMG_CACHE_MAX_BYTES) {
+        const oldestKey = imgCache.keys().next().value;
+        if (!oldestKey) break;
+        const oldest = imgCache.get(oldestKey);
+        imgCache.delete(oldestKey);
+        if (oldest) imgCacheBytes -= oldest.buf.length;
+    }
+    imgCache.set(url, { buf, contentType, expiresAt: Date.now() + IMG_CACHE_TTL_MS });
+    imgCacheBytes += buf.length;
+}
 
 function getMixinKey(orig) {
     return MIXIN_KEY_ENC_TAB.map((n) => orig[n]).join('').slice(0, 32);
@@ -41,22 +85,28 @@ async function ensureBuvid() {
     if (buvidCache.buvid3 && now < buvidCache.expiresAt) {
         return buvidCache;
     }
-    try {
-        const resp = await fetch('https://api.bilibili.com/x/frontend/finger/spi', {
-            headers: { 'User-Agent': USER_AGENT, Referer: REFERER },
-        });
-        const json = await resp.json();
-        if (json?.code === 0 && json?.data?.b_3) {
-            buvidCache = {
-                buvid3: json.data.b_3,
-                buvid4: json.data.b_4 || '',
-                expiresAt: now + 6 * 60 * 60 * 1000,
-            };
+    if (buvidInFlight) return buvidInFlight;
+    buvidInFlight = (async () => {
+        try {
+            const resp = await fetch('https://api.bilibili.com/x/frontend/finger/spi', {
+                headers: { 'User-Agent': USER_AGENT, Referer: REFERER },
+            });
+            const json = await resp.json();
+            if (json?.code === 0 && json?.data?.b_3) {
+                buvidCache = {
+                    buvid3: json.data.b_3,
+                    buvid4: json.data.b_4 || '',
+                    expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+                };
+            }
+        } catch (err) {
+            console.warn('[bilibili-proxy] Failed to fetch buvid3:', err.message);
+        } finally {
+            buvidInFlight = null;
         }
-    } catch (err) {
-        console.warn('[bilibili-proxy] Failed to fetch buvid3:', err.message);
-    }
-    return buvidCache;
+        return buvidCache;
+    })();
+    return buvidInFlight;
 }
 
 function buildCookieHeader() {
@@ -96,17 +146,25 @@ async function getWbiMixinKey() {
     if (wbiCache.mixinKey && now < wbiCache.expiresAt) {
         return wbiCache.mixinKey;
     }
-    const json = await biliFetchJson('https://api.bilibili.com/x/web-interface/nav');
-    const imgUrl = json?.data?.wbi_img?.img_url;
-    const subUrl = json?.data?.wbi_img?.sub_url;
-    if (!imgUrl || !subUrl) {
-        throw new Error('Failed to obtain WBI keys from Bilibili');
-    }
-    const imgKey = imgUrl.slice(imgUrl.lastIndexOf('/') + 1, imgUrl.lastIndexOf('.'));
-    const subKey = subUrl.slice(subUrl.lastIndexOf('/') + 1, subUrl.lastIndexOf('.'));
-    const mixinKey = getMixinKey(imgKey + subKey);
-    wbiCache = { mixinKey, expiresAt: now + 10 * 60 * 1000 };
-    return mixinKey;
+    if (wbiInFlight) return wbiInFlight;
+    wbiInFlight = (async () => {
+        try {
+            const json = await biliFetchJson('https://api.bilibili.com/x/web-interface/nav');
+            const imgUrl = json?.data?.wbi_img?.img_url;
+            const subUrl = json?.data?.wbi_img?.sub_url;
+            if (!imgUrl || !subUrl) {
+                throw new Error('Failed to obtain WBI keys from Bilibili');
+            }
+            const imgKey = imgUrl.slice(imgUrl.lastIndexOf('/') + 1, imgUrl.lastIndexOf('.'));
+            const subKey = subUrl.slice(subUrl.lastIndexOf('/') + 1, subUrl.lastIndexOf('.'));
+            const mixinKey = getMixinKey(imgKey + subKey);
+            wbiCache = { mixinKey, expiresAt: Date.now() + 10 * 60 * 1000 };
+            return mixinKey;
+        } finally {
+            wbiInFlight = null;
+        }
+    })();
+    return wbiInFlight;
 }
 
 async function signWbiParams(params) {
@@ -344,6 +402,22 @@ async function resolvePlayableUrl(bvid, cid, epId = 0, audioOnly = false) {
     if (cached && Date.now() < cached.expiresAt) {
         return cached.url;
     }
+    if (playUrlInFlight.has(key)) {
+        return playUrlInFlight.get(key);
+    }
+
+    const promise = (async () => {
+        try {
+            return await resolvePlayableUrlUncached(key, bvid, cid, epId, audioOnly);
+        } finally {
+            playUrlInFlight.delete(key);
+        }
+    })();
+    playUrlInFlight.set(key, promise);
+    return promise;
+}
+
+async function resolvePlayableUrlUncached(key, bvid, cid, epId = 0, audioOnly = false) {
 
     if (audioOnly) {
         try {
@@ -450,6 +524,9 @@ function isAllowedImageHost(hostname) {
  * @param {import('express').Router} router
  */
 export async function init(router) {
+    // Non-blocking startup pre-warm so the first request skips cold-start buvid/WBI latency
+    ensureBuvid().then(() => getWbiMixinKey()).catch(() => {});
+
     router.get('/health', (_req, res) => {
         res.json({ ok: true, hasSessdata: Boolean(userSessdata) });
     });
@@ -621,8 +698,10 @@ export async function init(router) {
                 throw new Error('该番剧暂无可播放剧集');
             }
             const target = (epIdParam && episodes.find((e) => e.epId === epIdParam)) || episodes[0];
+            const audioOnly = req.query.audio === '1';
 
-            await resolvePlayableUrl(target.bvid || `ep${target.epId}`, target.cid, target.epId);
+            // Non-blocking pre-warm: /stream will join the same in-flight promise
+            resolvePlayableUrl(target.bvid || `ep${target.epId}`, target.cid, target.epId, audioOnly).catch(() => {});
 
             res.json({
                 ok: true,
@@ -838,9 +917,10 @@ export async function init(router) {
             }
             const d = viewJson.data;
             const requestedCid = Number(req.query.cid) || d.cid;
+            const audioOnly = req.query.audio === '1';
 
-            // Pre-resolve and cache playable MP4 URL
-            await resolvePlayableUrl(bvid, requestedCid);
+            // Non-blocking pre-warm: /stream will join the same in-flight promise
+            resolvePlayableUrl(bvid, requestedCid, 0, audioOnly).catch(() => {});
 
             res.json({
                 ok: true,
@@ -946,8 +1026,14 @@ export async function init(router) {
         }
     });
 
-    // 封面与头像代理（防盗链处理 + 域名白名单）
+    // 封面与头像代理（防盗链处理 + 域名白名单 + LRU 内存缓存 + 并发去重）
     router.get('/img', async (req, res) => {
+        const controller = new AbortController();
+        let nodeStream = null;
+        req.on('close', () => {
+            controller.abort();
+            if (nodeStream && !nodeStream.destroyed) nodeStream.destroy();
+        });
         try {
             const rawUrl = String(req.query.url || '').trim();
             if (!rawUrl) return res.status(400).send('Missing url');
@@ -956,28 +1042,74 @@ export async function init(router) {
             if (!['http:', 'https:'].includes(parsed.protocol) || !isAllowedImageHost(parsed.hostname)) {
                 return res.status(403).send('Forbidden image host');
             }
+            const targetUrl = parsed.toString();
 
-            const upstream = await fetch(parsed.toString(), {
+            const cached = getCachedImg(targetUrl);
+            if (cached) {
+                res.setHeader('Content-Type', cached.contentType);
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                return res.send(cached.buf);
+            }
+
+            if (imgInFlight.has(targetUrl)) {
+                const shared = await imgInFlight.get(targetUrl);
+                if (req.destroyed || res.writableEnded) return;
+                if (shared) {
+                    res.setHeader('Content-Type', shared.contentType);
+                    res.setHeader('Cache-Control', 'public, max-age=86400');
+                    return res.send(shared.buf);
+                }
+            }
+
+            const upstream = await fetch(targetUrl, {
                 headers: {
                     'User-Agent': USER_AGENT,
                     Referer: REFERER,
                 },
+                signal: controller.signal,
             });
             if (!upstream.ok) {
                 return res.status(upstream.status).end();
             }
 
             const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+            const contentLength = Number(upstream.headers.get('content-length') || 0);
             res.setHeader('Content-Type', contentType);
             res.setHeader('Cache-Control', 'public, max-age=86400');
 
+            // Small images (<= 512KB) are buffered & cached in LRU + deduplicated for instant repeat hits
+            if (contentLength > 0 && contentLength <= IMG_CACHE_MAX_SINGLE) {
+                const fetchPromise = (async () => {
+                    const ab = await upstream.arrayBuffer();
+                    const buf = Buffer.from(ab);
+                    setCachedImg(targetUrl, buf, contentType);
+                    return { buf, contentType };
+                })();
+                imgInFlight.set(targetUrl, fetchPromise);
+                try {
+                    const result = await fetchPromise;
+                    if (!req.destroyed && !res.writableEnded) {
+                        res.send(result.buf);
+                    }
+                } finally {
+                    imgInFlight.delete(targetUrl);
+                }
+                return;
+            }
+
             if (upstream.body) {
-                Readable.fromWeb(upstream.body).pipe(res);
+                nodeStream = Readable.fromWeb(upstream.body);
+                nodeStream.on('error', () => {
+                    if (!res.headersSent) res.status(502).end();
+                    else if (!res.writableEnded) res.end();
+                });
+                nodeStream.pipe(res);
             } else {
                 res.end();
             }
-        } catch {
-            res.status(502).end();
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            if (!res.headersSent) res.status(502).end();
         }
     });
 

@@ -15,9 +15,17 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    cursor: pointer;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
     transition: transform 0.15s ease, opacity 0.2s ease;
+}
+
+#bili-fab.bili-dragging {
+    cursor: grabbing;
+    transition: none;
 }
 
 @media (max-width: 767px) {
